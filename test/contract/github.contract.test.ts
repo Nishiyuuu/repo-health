@@ -1,0 +1,202 @@
+import { readFileSync } from 'node:fs';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { MemoryCache } from '../../src/github/cache.js';
+import { GitHubClient } from '../../src/github/client.js';
+import { NotFoundError, RateLimitError } from '../../src/github/errors.js';
+
+const REPOS: unknown = JSON.parse(readFileSync('test/fixtures/repos.json', 'utf-8'));
+const REPO_LIST = Array.isArray(REPOS) ? REPOS : [];
+
+const server = setupServer();
+const noSleep = async () => {};
+
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+describe('GitHub contract: users', () => {
+  it('sends the headers GitHub asks for', async () => {
+    let seen: Headers | undefined;
+    server.use(
+      http.get('https://api.github.com/users/octocat', ({ request }) => {
+        seen = request.headers;
+        return HttpResponse.json({ login: 'octocat', id: 1 });
+      }),
+    );
+
+    await new GitHubClient({ token: 'secret-token' }).getUser('octocat');
+
+    expect(seen?.get('accept')).toBe('application/vnd.github+json');
+    expect(seen?.get('x-github-api-version')).toBe('2022-11-28');
+    expect(seen?.get('user-agent')).toBe('repo-health');
+    expect(seen?.get('authorization')).toBe('Bearer secret-token');
+  });
+
+  it('maps 404 to NotFoundError', async () => {
+    server.use(
+      http.get('https://api.github.com/users/ghost', () =>
+        HttpResponse.json({ message: 'Not Found' }, { status: 404 }),
+      ),
+    );
+
+    await expect(new GitHubClient().getUser('ghost')).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('GitHub contract: repository list', () => {
+  it('follows pagination through the Link header', async () => {
+    const secondPage = 'https://api.github.com/user/1/repos?per_page=100&sort=pushed&page=2';
+    server.use(
+      http.get('https://api.github.com/users/octocat/repos', ({ request }) => {
+        const page = new URL(request.url).searchParams.get('page');
+
+        if (page === '2') {
+          return HttpResponse.json(REPO_LIST.slice(2));
+        }
+
+        return HttpResponse.json(REPO_LIST.slice(0, 2), {
+          headers: { link: `<${secondPage}>; rel="next"` },
+        });
+      }),
+      http.get('https://api.github.com/user/1/repos', () => HttpResponse.json(REPO_LIST.slice(2))),
+    );
+
+    const repos = await new GitHubClient().listRepos('octocat');
+
+    expect(repos).toHaveLength(REPO_LIST.length);
+  });
+
+  it('asks for 100 repos sorted by last push', async () => {
+    let search = '';
+    server.use(
+      http.get('https://api.github.com/users/octocat/repos', ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.json([]);
+      }),
+    );
+
+    await new GitHubClient().listRepos('octocat');
+
+    expect(search).toBe('?per_page=100&sort=pushed');
+  });
+});
+
+describe('GitHub contract: conditional requests', () => {
+  it('uses the cached body when GitHub answers 304', async () => {
+    const cache = new MemoryCache();
+    const seenEtags: (string | null)[] = [];
+    server.use(
+      http.get('https://api.github.com/users/octocat/repos', ({ request }) => {
+        const etag = request.headers.get('if-none-match');
+        seenEtags.push(etag);
+
+        if (etag === '"v1"') {
+          return new HttpResponse(null, { status: 304 });
+        }
+
+        return HttpResponse.json(REPO_LIST, { headers: { etag: '"v1"' } });
+      }),
+    );
+    const client = new GitHubClient({ cache });
+
+    const first = await client.listRepos('octocat');
+    const second = await client.listRepos('octocat');
+
+    expect(seenEtags).toEqual([null, '"v1"']);
+    expect(second).toEqual(first);
+  });
+});
+
+describe('GitHub contract: rate limits', () => {
+  it('turns an exhausted primary limit into RateLimitError', async () => {
+    server.use(
+      http.get('https://api.github.com/users/octocat', () =>
+        HttpResponse.json(
+          { message: 'API rate limit exceeded' },
+          {
+            status: 403,
+            headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1800000000' },
+          },
+        ),
+      ),
+    );
+
+    const promise = new GitHubClient().getUser('octocat');
+
+    await expect(promise).rejects.toBeInstanceOf(RateLimitError);
+    await expect(promise).rejects.toMatchObject({ resetAt: new Date(1_800_000_000_000) });
+  });
+
+  it('does not send a second request after the limit was hit', async () => {
+    let calls = 0;
+    server.use(
+      http.get('https://api.github.com/users/octocat', () => {
+        calls += 1;
+        return HttpResponse.json(
+          { message: 'API rate limit exceeded' },
+          {
+            status: 403,
+            headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '4102444800' },
+          },
+        );
+      }),
+    );
+    const client = new GitHubClient();
+
+    await expect(client.getUser('octocat')).rejects.toBeInstanceOf(RateLimitError);
+    await expect(client.getUser('octocat')).rejects.toBeInstanceOf(RateLimitError);
+
+    expect(calls).toBe(1);
+  });
+});
+
+describe('GitHub contract: trees', () => {
+  it('reads the truncated flag', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/big/git/trees/main', ({ request }) => {
+        expect(new URL(request.url).searchParams.get('recursive')).toBe('1');
+        return HttpResponse.json({
+          sha: 'x',
+          truncated: true,
+          tree: [{ path: 'a', type: 'blob' }],
+        });
+      }),
+    );
+
+    const tree = await new GitHubClient().getTree('octocat', 'big', 'main');
+
+    expect(tree.truncated).toBe(true);
+  });
+});
+
+describe('GitHub contract: flaky server', () => {
+  it('recovers from a 502', async () => {
+    let calls = 0;
+    server.use(
+      http.get('https://api.github.com/users/octocat', () => {
+        calls += 1;
+
+        if (calls === 1) {
+          return HttpResponse.json({ message: 'Bad Gateway' }, { status: 502 });
+        }
+
+        return HttpResponse.json({ login: 'octocat', id: 1 });
+      }),
+    );
+
+    const user = await new GitHubClient({ sleep: noSleep }).getUser('octocat');
+
+    expect(user.login).toBe('octocat');
+    expect(calls).toBe(2);
+  });
+
+  it('gives up on a dropped connection after the retries', async () => {
+    server.use(http.get('https://api.github.com/users/octocat', () => HttpResponse.error()));
+
+    await expect(new GitHubClient({ sleep: noSleep }).getUser('octocat')).rejects.toMatchObject({
+      name: 'NetworkError',
+    });
+  });
+});
