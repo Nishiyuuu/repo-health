@@ -1,11 +1,20 @@
 import { GitHubApiError, GitHubError, InvalidLoginError, RateLimitError } from './errors.js';
 import { RateLimitGuard } from './guard.js';
-import { isValidLogin } from '../login.js';
+import { isValidLogin, isValidRepoName } from '../login.js';
 import { parseRateLimit } from './rate-limit.js';
 import { parseNextLink } from './link.js';
 import { request, type RequestOptions, type RequestResult } from './request.js';
 
-import { ReposSchema, UserSchema, type Repo, type User } from './schema.js';
+import {
+  ReposSchema,
+  TreeSchema,
+  UserSchema,
+  WorkflowRunsSchema,
+  type Repo,
+  type Tree,
+  type User,
+  type WorkflowRun,
+} from './schema.js';
 
 const API_ORIGIN = 'https://api.github.com';
 const PER_PAGE = 100;
@@ -80,6 +89,42 @@ export class GitHubClient {
     }
 
     return repos;
+  }
+
+  async getTree(owner: string, repo: string, ref: string): Promise<Tree> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    const url = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
+    const { body } = await this.get(url);
+    const parsed = TreeSchema.safeParse(body);
+
+    if (!parsed.success) {
+      throw new GitHubApiError(200, 'Unexpected shape of the tree response');
+    }
+
+    return parsed.data;
+  }
+
+  async getLatestRun(owner: string, repo: string, branch: string): Promise<WorkflowRun | null> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    const query = `branch=${encodeURIComponent(branch)}&per_page=1`;
+    const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}/actions/runs?${query}`);
+    const parsed = WorkflowRunsSchema.safeParse(body);
+
+    if (!parsed.success) {
+      throw new GitHubApiError(200, 'Unexpected shape of the workflow runs response');
+    }
+
+    return parsed.data.workflow_runs[0] ?? null;
+  }
+}
+
+function assertValidRepoName(name: string): void {
+  if (!isValidRepoName(name)) {
+    throw new InvalidLoginError(name);
   }
 }
 

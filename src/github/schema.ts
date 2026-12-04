@@ -23,3 +23,29 @@ export const UserSchema = z.object({
 });
 
 export type User = z.infer<typeof UserSchema>;
+
+export const TreeSchema = z.object({
+  truncated: z.boolean(),
+  tree: z.array(
+    z.object({
+      path: z.string(),
+      type: z.string(),
+      size: z.number().optional(),
+    }),
+  ),
+});
+
+export type Tree = z.infer<typeof TreeSchema>;
+
+export const WorkflowRunsSchema = z.object({
+  workflow_runs: z.array(
+    z.object({
+      status: z.string().nullable(),
+      conclusion: z.string().nullable(),
+      head_branch: z.string().nullable(),
+      created_at: z.string(),
+    }),
+  ),
+});
+
+export type WorkflowRun = z.infer<typeof WorkflowRunsSchema>['workflow_runs'][number];

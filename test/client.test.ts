@@ -216,3 +216,88 @@ describe('GitHubClient.listRepos', () => {
     expect(urls).toEqual([]);
   });
 });
+
+describe('GitHubClient.getTree', () => {
+  const TREE_URL = 'https://api.github.com/repos/octocat/hello/git/trees/main?recursive=1';
+
+  it('returns the files and the truncated flag', async () => {
+    const { client } = makeRoutedClient({
+      [TREE_URL]: () =>
+        jsonResponse({
+          sha: 'abc',
+          truncated: false,
+          tree: [
+            { path: 'README.md', type: 'blob', size: 812 },
+            { path: 'src', type: 'tree' },
+          ],
+        }),
+    });
+
+    const tree = await client.getTree('octocat', 'hello', 'main');
+
+    expect(tree.truncated).toBe(false);
+    expect(tree.tree.map((entry) => entry.path)).toEqual(['README.md', 'src']);
+    expect(tree.tree[0]?.size).toBe(812);
+  });
+
+  it('encodes the branch name', async () => {
+    const { client, urls } = makeRoutedClient({
+      'https://api.github.com/repos/octocat/hello/git/trees/feature%2Fx?recursive=1': () =>
+        jsonResponse({ truncated: true, tree: [] }),
+    });
+
+    const tree = await client.getTree('octocat', 'hello', 'feature/x');
+
+    expect(tree.truncated).toBe(true);
+    expect(urls).toHaveLength(1);
+  });
+
+  it('rejects a repo name that could change the path', async () => {
+    const { client, urls } = makeRoutedClient({});
+
+    await expect(client.getTree('octocat', '../admin', 'main')).rejects.toBeInstanceOf(
+      InvalidLoginError,
+    );
+    expect(urls).toEqual([]);
+  });
+
+  it('rejects a response of the wrong shape', async () => {
+    const { client } = makeRoutedClient({ [TREE_URL]: () => jsonResponse({ tree: 'nope' }) });
+
+    await expect(client.getTree('octocat', 'hello', 'main')).rejects.toBeInstanceOf(GitHubApiError);
+  });
+});
+
+describe('GitHubClient.getLatestRun', () => {
+  const RUNS_URL = 'https://api.github.com/repos/octocat/hello/actions/runs?branch=main&per_page=1';
+  const RUN = {
+    status: 'completed',
+    conclusion: 'success',
+    head_branch: 'main',
+    created_at: '2026-12-01T10:00:00Z',
+  };
+
+  it('returns the newest run', async () => {
+    const { client } = makeRoutedClient({
+      [RUNS_URL]: () => jsonResponse({ total_count: 1, workflow_runs: [RUN] }),
+    });
+
+    expect(await client.getLatestRun('octocat', 'hello', 'main')).toEqual(RUN);
+  });
+
+  it('returns null when the repo has no runs', async () => {
+    const { client } = makeRoutedClient({
+      [RUNS_URL]: () => jsonResponse({ total_count: 0, workflow_runs: [] }),
+    });
+
+    expect(await client.getLatestRun('octocat', 'hello', 'main')).toBeNull();
+  });
+
+  it('rejects a response of the wrong shape', async () => {
+    const { client } = makeRoutedClient({ [RUNS_URL]: () => jsonResponse({ workflow_runs: 5 }) });
+
+    await expect(client.getLatestRun('octocat', 'hello', 'main')).rejects.toBeInstanceOf(
+      GitHubApiError,
+    );
+  });
+});
