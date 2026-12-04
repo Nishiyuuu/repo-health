@@ -30,6 +30,8 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   });
 }
 
+const noSleep = async () => {};
+
 function sentHeaders(call: Call | undefined): Headers {
   return new Headers(call?.init?.headers);
 }
@@ -150,7 +152,7 @@ describe('request errors', () => {
       jsonResponse({ message: 'Server Error' }, { status: 500 }),
     );
 
-    const promise = request(URL_OK, { fetchFn: fakeFetch });
+    const promise = request(URL_OK, { fetchFn: fakeFetch, sleep: noSleep });
 
     await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
     await expect(promise).rejects.toThrow('Server Error');
@@ -161,7 +163,9 @@ describe('request errors', () => {
       () => new Response('<html>bad gateway</html>', { status: 502 }),
     );
 
-    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toMatchObject({ status: 502 });
+    await expect(request(URL_OK, { fetchFn: fakeFetch, sleep: noSleep })).rejects.toMatchObject({
+      status: 502,
+    });
   });
 });
 
@@ -171,7 +175,9 @@ describe('request network failures', () => {
       throw new TypeError('fetch failed');
     };
 
-    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toBeInstanceOf(NetworkError);
+    await expect(request(URL_OK, { fetchFn: fakeFetch, sleep: noSleep })).rejects.toBeInstanceOf(
+      NetworkError,
+    );
   });
 
   it('passes an abort signal to fetch', async () => {
@@ -188,14 +194,85 @@ describe('request network failures', () => {
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
       });
 
-    await expect(request(URL_OK, { fetchFn: hangingFetch, timeoutMs: 20 })).rejects.toBeInstanceOf(
-      NetworkError,
-    );
+    await expect(
+      request(URL_OK, { fetchFn: hangingFetch, timeoutMs: 20, sleep: noSleep }),
+    ).rejects.toBeInstanceOf(NetworkError);
   });
 
   it('throws GitHubApiError when a 200 response is not JSON', async () => {
     const { fakeFetch } = makeFakeFetch(() => new Response('oops', { status: 200 }));
 
     await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toBeInstanceOf(GitHubApiError);
+  });
+});
+
+describe('request retries', () => {
+  function flakyFetch(failures: number) {
+    let calls = 0;
+
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+
+      if (calls <= failures) {
+        throw new TypeError('fetch failed');
+      }
+
+      return jsonResponse({ login: 'octocat' });
+    };
+
+    return { fakeFetch, callCount: () => calls };
+  }
+
+  it('retries a network failure with growing delays', async () => {
+    const { fakeFetch, callCount } = flakyFetch(2);
+    const delays: number[] = [];
+
+    const result = await request(URL_OK, {
+      fetchFn: fakeFetch,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(result.body).toEqual({ login: 'octocat' });
+    expect(callCount()).toBe(3);
+    expect(delays).toEqual([500, 1000]);
+  });
+
+  it('gives up after the retry limit', async () => {
+    const { fakeFetch, callCount } = flakyFetch(10);
+
+    await expect(
+      request(URL_OK, { fetchFn: fakeFetch, retries: 1, sleep: noSleep }),
+    ).rejects.toBeInstanceOf(NetworkError);
+    expect(callCount()).toBe(2);
+  });
+
+  it('retries a 5xx response', async () => {
+    let calls = 0;
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      return calls === 1 ? jsonResponse({ message: 'down' }, { status: 503 }) : jsonResponse({});
+    };
+
+    await request(URL_OK, { fetchFn: fakeFetch, sleep: noSleep });
+
+    expect(calls).toBe(2);
+  });
+
+  it.each([
+    { name: '404', response: () => jsonResponse({ message: 'Not Found' }, { status: 404 }) },
+    { name: '401', response: () => jsonResponse({ message: 'Bad credentials' }, { status: 401 }) },
+    {
+      name: 'rate limit',
+      response: () => jsonResponse({}, { status: 429, headers: { 'retry-after': '30' } }),
+    },
+  ])('does not retry $name', async ({ response }) => {
+    const { fakeFetch, calls } = makeFakeFetch(response);
+
+    await expect(request(URL_OK, { fetchFn: fakeFetch, sleep: noSleep })).rejects.toBeInstanceOf(
+      Error,
+    );
+    expect(calls).toHaveLength(1);
   });
 });

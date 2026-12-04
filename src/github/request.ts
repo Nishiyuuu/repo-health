@@ -1,12 +1,16 @@
 import { GitHubApiError, NetworkError, NotFoundError, RateLimitError } from './errors.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 500;
 
 export type RequestOptions = {
   token?: string;
   fetchFn?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  retries?: number;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export type RequestResult = {
@@ -14,7 +18,36 @@ export type RequestResult = {
   headers: Headers;
 };
 
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryable(error: unknown): boolean {
+  if (error instanceof NetworkError) {
+    return true;
+  }
+
+  return error instanceof GitHubApiError && error.status >= 500;
+}
+
 export async function request(url: string, options: RequestOptions = {}): Promise<RequestResult> {
+  const maxRetries = options.retries ?? DEFAULT_RETRIES;
+  const sleep = options.sleep ?? defaultSleep;
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await requestOnce(url, options);
+    } catch (error) {
+      if (attempt >= maxRetries || !isRetryable(error)) {
+        throw error;
+      }
+
+      await sleep(RETRY_BASE_DELAY_MS * 2 ** attempt);
+    }
+  }
+}
+
+async function requestOnce(url: string, options: RequestOptions): Promise<RequestResult> {
   const fetchFn = options.fetchFn ?? fetch;
 
   const headers: Record<string, string> = {
