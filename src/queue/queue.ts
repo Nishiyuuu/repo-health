@@ -1,4 +1,4 @@
-import type { Db } from '../db/pool.js';
+import type { Db, Queryable } from '../db/pool.js';
 
 export type JobKind = 'list_repos' | 'analyze_repo' | 'finalize';
 
@@ -25,7 +25,7 @@ export type NewJob = {
   runAfter?: Date;
 };
 
-export async function enqueue(db: Db, job: NewJob): Promise<number> {
+export async function enqueue(db: Queryable, job: NewJob): Promise<number> {
   const result = await db.query<{ id: string }>(
     `INSERT INTO jobs (analysis_id, kind, payload, run_after)
      VALUES ($1, $2, $3::jsonb, COALESCE($4, now()))
