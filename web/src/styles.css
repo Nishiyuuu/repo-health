@@ -757,3 +757,31 @@ table.repos .num {
   justify-self: start;
   margin-left: 0;
 }
+
+/* Deleting data */
+
+.delete-data {
+  margin-top: 2.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--ink);
+}
+
+.delete-data > * + * {
+  margin-top: 1rem;
+}
+
+.steps {
+  padding-left: 1.2rem;
+}
+
+.steps li + li {
+  margin-top: 0.6rem;
+}
+
+.code-name {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  background: var(--paper-2);
+  padding: 0.1rem 0.35rem;
+  overflow-wrap: anywhere;
+}

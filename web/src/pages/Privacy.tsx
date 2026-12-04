@@ -1,3 +1,5 @@
+import { DeleteData } from '../components/DeleteData.js';
+
 export function Privacy() {
   return (
     <article className="prose">
@@ -35,11 +37,19 @@ export function Privacy() {
         <li>Cookies, accounts or tracking of any kind.</li>
       </ul>
 
+      <h2>How long it is kept</h2>
+      <p>
+        Results stay until the owner of the account deletes them, using the form at the bottom of
+        this page. Saved GitHub answers expire on their own after a few hours.
+      </p>
+
       <h2>Who can see a result</h2>
       <p>
         A result is public data about a public account, and anyone who has the link to it can open
         it. Nothing in it is private to you.
       </p>
+
+      <DeleteData />
     </article>
   );
 }

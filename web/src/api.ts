@@ -215,4 +215,26 @@ export type History = z.infer<typeof HistorySchema>;
 export const getHistory = (login: string) =>
   call(`/api/accounts/${encodeURIComponent(login)}/history`, HistorySchema);
 
+export const DeletionChallengeSchema = z.object({
+  token: z.string(),
+  repoName: z.string(),
+  expiresAt: z.string(),
+});
+
+export type DeletionChallenge = z.infer<typeof DeletionChallengeSchema>;
+
+export const DeletionResultSchema = z.object({ deleted: z.literal(true), analyses: z.number() });
+
+export const startDeletion = (login: string) =>
+  call(`/api/accounts/${encodeURIComponent(login)}/deletion`, DeletionChallengeSchema, {
+    method: 'POST',
+  });
+
+export const confirmDeletion = (login: string, token: string) =>
+  call(`/api/accounts/${encodeURIComponent(login)}`, DeletionResultSchema, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+
 export const getMethodology = () => call('/api/methodology', MethodologySchema);
