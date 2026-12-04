@@ -30,6 +30,7 @@ export const TreeSchema = z.object({
     z.object({
       path: z.string(),
       type: z.string(),
+      sha: z.string().optional(),
       size: z.number().optional(),
     }),
   ),
@@ -49,3 +50,17 @@ export const WorkflowRunsSchema = z.object({
 });
 
 export type WorkflowRun = z.infer<typeof WorkflowRunsSchema>['workflow_runs'][number];
+
+export const FileContentSchema = z.object({
+  type: z.literal('file'),
+  encoding: z.string(),
+  content: z.string(),
+});
+
+export const CommitsSchema = z.array(
+  z.object({
+    commit: z.object({
+      committer: z.object({ date: z.string() }).nullable(),
+    }),
+  }),
+);

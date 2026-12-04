@@ -6,6 +6,8 @@ import { parseNextLink } from './link.js';
 import { request, type RequestOptions, type RequestResult } from './request.js';
 
 import {
+  CommitsSchema,
+  FileContentSchema,
   ReposSchema,
   TreeSchema,
   UserSchema,
@@ -119,6 +121,104 @@ export class GitHubClient {
     }
 
     return parsed.data.workflow_runs[0] ?? null;
+  }
+
+  async getFileText(
+    owner: string,
+    repo: string,
+    path: string,
+    ref: string,
+  ): Promise<string | null> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    const url = `${API_ORIGIN}/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
+    const { body } = await this.get(url);
+    const parsed = FileContentSchema.safeParse(body);
+
+    if (!parsed.success || parsed.data.encoding !== 'base64') {
+      return null;
+    }
+
+    return Buffer.from(parsed.data.content, 'base64').toString('utf-8');
+  }
+
+  // Dates of the newest commits (up to 100) since the given moment. An empty repository gives [].
+  async getCommitDates(owner: string, repo: string, since: Date): Promise<Date[]> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    const query = `since=${encodeURIComponent(since.toISOString())}&per_page=100`;
+
+    try {
+      const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}/commits?${query}`);
+      const parsed = CommitsSchema.safeParse(body);
+
+      if (!parsed.success) {
+        throw new GitHubApiError(200, 'Unexpected shape of the commits response');
+      }
+
+      return parsed.data.flatMap((entry) =>
+        entry.commit.committer === null ? [] : [new Date(entry.commit.committer.date)],
+      );
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === 409) {
+        return [];
+      }
+
+      throw error;
+    }
+  }
+
+  // For a tree that GitHub cut short: the root plus a few folders that the rules care about.
+  async getPartialTree(
+    owner: string,
+    repo: string,
+    ref: string,
+    wantedFolders: string[],
+    budget: number,
+  ): Promise<Tree> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    const rootUrl = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}`;
+    const root = TreeSchema.safeParse((await this.get(rootUrl)).body);
+
+    if (!root.success) {
+      throw new GitHubApiError(200, 'Unexpected shape of the tree response');
+    }
+
+    const entries = [...root.data.tree];
+    let requests = 0;
+
+    for (const folder of root.data.tree) {
+      if (
+        folder.type !== 'tree' ||
+        folder.sha === undefined ||
+        !wantedFolders.includes(folder.path)
+      ) {
+        continue;
+      }
+
+      if (requests >= budget) {
+        break;
+      }
+
+      requests += 1;
+      const url = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${folder.sha}?recursive=1`;
+      const part = TreeSchema.safeParse((await this.get(url)).body);
+
+      if (!part.success) {
+        throw new GitHubApiError(200, 'Unexpected shape of the tree response');
+      }
+
+      entries.push(
+        ...part.data.tree.map((entry) => ({ ...entry, path: `${folder.path}/${entry.path}` })),
+      );
+    }
+
+    return { truncated: true, tree: entries };
   }
 }
 

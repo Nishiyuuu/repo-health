@@ -301,3 +301,146 @@ describe('GitHubClient.getLatestRun', () => {
     );
   });
 });
+
+describe('GitHubClient.getFileText', () => {
+  const FILE_URL =
+    'https://api.github.com/repos/octocat/hello/contents/.github/workflows/ci.yml?ref=main';
+  const text = 'steps:\n  - run: npm test\n';
+
+  it('decodes a base64 file', async () => {
+    const { client } = makeRoutedClient({
+      [FILE_URL]: () =>
+        jsonResponse({
+          type: 'file',
+          encoding: 'base64',
+          content: Buffer.from(text).toString('base64'),
+        }),
+    });
+
+    expect(await client.getFileText('octocat', 'hello', '.github/workflows/ci.yml', 'main')).toBe(
+      text,
+    );
+  });
+
+  it('returns null for something that is not a file', async () => {
+    const { client } = makeRoutedClient({ [FILE_URL]: () => jsonResponse([{ name: 'a' }]) });
+
+    expect(
+      await client.getFileText('octocat', 'hello', '.github/workflows/ci.yml', 'main'),
+    ).toBeNull();
+  });
+
+  it('returns null when the content is not base64', async () => {
+    const { client } = makeRoutedClient({
+      [FILE_URL]: () => jsonResponse({ type: 'file', encoding: 'none', content: '' }),
+    });
+
+    expect(
+      await client.getFileText('octocat', 'hello', '.github/workflows/ci.yml', 'main'),
+    ).toBeNull();
+  });
+
+  it('encodes each part of the path', async () => {
+    const { client, urls } = makeRoutedClient({
+      'https://api.github.com/repos/octocat/hello/contents/a%20b/c%23d.yml?ref=main': () =>
+        jsonResponse({ type: 'file', encoding: 'base64', content: '' }),
+    });
+
+    await client.getFileText('octocat', 'hello', 'a b/c#d.yml', 'main');
+
+    expect(urls).toHaveLength(1);
+  });
+});
+
+describe('GitHubClient.getCommitDates', () => {
+  const SINCE = new Date('2026-06-01T00:00:00Z');
+  const URL_COMMITS =
+    'https://api.github.com/repos/octocat/hello/commits?since=2026-06-01T00%3A00%3A00.000Z&per_page=100';
+
+  it('returns the commit dates', async () => {
+    const { client } = makeRoutedClient({
+      [URL_COMMITS]: () =>
+        jsonResponse([
+          { commit: { committer: { date: '2026-11-30T10:00:00Z' } } },
+          { commit: { committer: null } },
+          { commit: { committer: { date: '2026-11-01T10:00:00Z' } } },
+        ]),
+    });
+
+    const dates = await client.getCommitDates('octocat', 'hello', SINCE);
+
+    expect(dates.map((date) => date.toISOString())).toEqual([
+      '2026-11-30T10:00:00.000Z',
+      '2026-11-01T10:00:00.000Z',
+    ]);
+  });
+
+  it('returns an empty list for an empty repository', async () => {
+    const { client } = makeRoutedClient({
+      [URL_COMMITS]: () => jsonResponse({ message: 'Git Repository is empty.' }, {}, 409),
+    });
+
+    expect(await client.getCommitDates('octocat', 'hello', SINCE)).toEqual([]);
+  });
+
+  it('passes other errors on', async () => {
+    const { client } = makeRoutedClient({
+      [URL_COMMITS]: () => jsonResponse({ message: 'Not Found' }, {}, 404),
+    });
+
+    await expect(client.getCommitDates('octocat', 'hello', SINCE)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe('GitHubClient.getPartialTree', () => {
+  const ROOT = 'https://api.github.com/repos/octocat/big/git/trees/main';
+
+  function rootBody() {
+    return {
+      truncated: false,
+      tree: [
+        { path: 'README.md', type: 'blob', size: 900 },
+        { path: '.github', type: 'tree', sha: 'sha-github' },
+        { path: 'test', type: 'tree', sha: 'sha-test' },
+        { path: 'src', type: 'tree', sha: 'sha-src' },
+      ],
+    };
+  }
+
+  it('reads the root and only the wanted folders', async () => {
+    const { client, urls } = makeRoutedClient({
+      [ROOT]: () => jsonResponse(rootBody()),
+      'https://api.github.com/repos/octocat/big/git/trees/sha-github?recursive=1': () =>
+        jsonResponse({ truncated: false, tree: [{ path: 'workflows/ci.yml', type: 'blob' }] }),
+      'https://api.github.com/repos/octocat/big/git/trees/sha-test?recursive=1': () =>
+        jsonResponse({ truncated: false, tree: [{ path: 'a.test.ts', type: 'blob' }] }),
+    });
+
+    const tree = await client.getPartialTree('octocat', 'big', 'main', ['.github', 'test'], 5);
+
+    expect(tree.truncated).toBe(true);
+    expect(tree.tree.map((entry) => entry.path)).toEqual([
+      'README.md',
+      '.github',
+      'test',
+      'src',
+      '.github/workflows/ci.yml',
+      'test/a.test.ts',
+    ]);
+    expect(urls).toHaveLength(3);
+  });
+
+  it('stops when the request budget is used up', async () => {
+    const { client, urls } = makeRoutedClient({
+      [ROOT]: () => jsonResponse(rootBody()),
+      'https://api.github.com/repos/octocat/big/git/trees/sha-github?recursive=1': () =>
+        jsonResponse({ truncated: false, tree: [] }),
+    });
+
+    await client.getPartialTree('octocat', 'big', 'main', ['.github', 'test'], 1);
+
+    expect(urls).toHaveLength(2);
+  });
+});
