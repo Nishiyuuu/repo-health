@@ -1,0 +1,534 @@
+openapi: 3.1.0
+info:
+  title: Repo Health API
+  version: 1.0.0
+  description: |
+    Scores the public repositories of a GitHub account and explains every point.
+
+    Errors always have the same shape, `{ "error": { "code", "message", "details?" } }`.
+    Analyses run in the background. Start one with `POST /api/analyses`, follow it with
+    `GET /api/analyses/{id}/events` and read the result with `GET /api/analyses/{id}`.
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: analyses
+  - name: accounts
+  - name: service
+paths:
+  /api/analyses:
+    post:
+      tags: [analyses]
+      summary: Start an analysis, or reuse a running or fresh one
+      description: |
+        Answers `202` when an analysis was started or is already running, and `200` when a
+        fresh result of the same account is reused. At most 10 analyses per hour and address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login]
+              properties:
+                login:
+                  type: string
+                  maxLength: 100
+                  example: octocat
+                includeForks:
+                  type: boolean
+                  default: false
+                refresh:
+                  type: boolean
+                  default: false
+                  description: Ignore a fresh result. Allowed once every 10 minutes per account.
+      responses:
+        '200':
+          description: A fresh result of this account is reused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Started' }
+        '202':
+          description: The analysis is queued or already running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Started' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '404': { $ref: '#/components/responses/UserNotFound' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '503': { $ref: '#/components/responses/GitHubUnavailable' }
+  /api/analyses/{id}:
+    get:
+      tags: [analyses]
+      summary: Status and summary of an analysis
+      description: Categories and the list of fixes are filled in once the status is `done`.
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+      responses:
+        '200':
+          description: The analysis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Summary' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/analyses/{id}/events:
+    get:
+      tags: [analyses]
+      summary: Progress of an analysis as server-sent events
+      description: |
+        Sends an event named `progress` whenever something changes, a comment every 15 seconds
+        to keep the connection open, and closes when the analysis is `done` or `failed`.
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+      responses:
+        '200':
+          description: A stream of `progress` events, each with a JSON `ProgressEvent` as data
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/analyses/{id}/repos:
+    get:
+      tags: [analyses]
+      summary: Repositories of an analysis with their scores
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+        - name: sort
+          in: query
+          schema: { type: string, enum: [score, name, pushed], default: score }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: type
+          in: query
+          schema: { type: string, enum: [code, docs, config] }
+        - name: show
+          in: query
+          schema: { type: string, enum: [analyzed, skipped, all], default: all }
+        - name: q
+          in: query
+          description: Part of the repository name
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: The repositories
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repos]
+                properties:
+                  repos:
+                    type: array
+                    items: { $ref: '#/components/schemas/Repo' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/analyses/{id}/repos/{repoId}:
+    get:
+      tags: [analyses]
+      summary: Every rule for one repository, with evidence and advice
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+        - name: repoId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The repository and its rule results
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepoDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/accounts/{login}/history:
+    get:
+      tags: [accounts]
+      summary: Finished analyses of an account, newest first
+      parameters:
+        - $ref: '#/components/parameters/Login'
+      responses:
+        '200':
+          description: Up to 30 finished analyses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [login, entries]
+                properties:
+                  login: { type: string }
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/HistoryEntry' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/accounts/{login}/deletion:
+    post:
+      tags: [accounts]
+      summary: Get a code for deleting the data of an account
+      description: |
+        The owner proves that the account is theirs by creating a public repository named
+        `repo-health-delete-<token>` on it. The code is valid for 30 minutes and only the
+        newest code of an account works.
+      parameters:
+        - $ref: '#/components/parameters/Login'
+      responses:
+        '200':
+          description: The code and the repository name to create
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, repoName, expiresAt]
+                properties:
+                  token: { type: string, pattern: '^[a-f0-9]{32}$' }
+                  repoName: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooMany' }
+  /api/accounts/{login}:
+    delete:
+      tags: [accounts]
+      summary: Delete everything stored about an account
+      description: |
+        Checks the code, then checks with GitHub that the repository exists under this account.
+        Removes the account with its analyses, snapshots, rule results, jobs and cached GitHub
+        answers. Refused while an analysis of the account is running.
+      parameters:
+        - $ref: '#/components/parameters/Login'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, pattern: '^[a-f0-9]{32}$' }
+      responses:
+        '200':
+          description: The data was deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, analyses]
+                properties:
+                  deleted: { type: boolean, const: true }
+                  analyses: { type: integer }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '403':
+          description: The code is wrong or expired, or the repository was not found on the account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: An analysis of the account is still running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '503': { $ref: '#/components/responses/GitHubUnavailable' }
+  /api/methodology:
+    get:
+      tags: [service]
+      summary: The rules, their weights and the limits of the score
+      responses:
+        '200':
+          description: The method
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Methodology' }
+  /api/status:
+    get:
+      tags: [service]
+      summary: Whether new analyses have to wait for GitHub
+      responses:
+        '200':
+          description: The state of the GitHub request budget
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [github]
+                properties:
+                  github:
+                    type: object
+                    required: [paused, resumeAt]
+                    properties:
+                      paused: { type: boolean }
+                      resumeAt: { type: [string, 'null'], format: date-time }
+  /health:
+    get:
+      tags: [service]
+      summary: Whether the service and its database are alive
+      responses:
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+        '503':
+          description: The database cannot be reached
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: unavailable }
+  /metrics:
+    get:
+      tags: [service]
+      summary: Counters in the Prometheus text format
+      description: Not protected, so expose it only inside a private network.
+      responses:
+        '200':
+          description: Metrics
+          content:
+            text/plain:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  parameters:
+    AnalysisId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Login:
+      name: login
+      in: path
+      required: true
+      schema: { type: string, maxLength: 39 }
+  responses:
+    Invalid:
+      description: The request is not valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Nothing was found at this address
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UserNotFound:
+      description: GitHub has no such user
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooLarge:
+      description: The body is larger than 2 KB
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooMany:
+      description: Too many requests from this address
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    GitHubUnavailable:
+      description: GitHub cannot be reached, or its request limit is used up
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - INVALID_LOGIN
+                - VALIDATION_ERROR
+                - USER_NOT_FOUND
+                - NOT_FOUND
+                - NOT_VERIFIED
+                - ANALYSIS_RUNNING
+                - TOO_MANY_REQUESTS
+                - PAYLOAD_TOO_LARGE
+                - GITHUB_UNAVAILABLE
+                - INTERNAL_ERROR
+            message: { type: string }
+            details: {}
+    Status:
+      type: string
+      enum: [queued, running, waiting_rate_limit, done, failed]
+    Category:
+      type: string
+      enum: [documentation, ci, tests, activity, hygiene]
+    Progress:
+      type: object
+      required: [finished, planned]
+      properties:
+        finished: { type: integer }
+        planned: { type: [integer, 'null'] }
+    Started:
+      type: object
+      required: [id, login, status, reuse]
+      properties:
+        id: { type: string, format: uuid }
+        login: { type: string }
+        status: { $ref: '#/components/schemas/Status' }
+        reuse:
+          type: string
+          enum: [none, active, cached]
+    ProgressEvent:
+      type: object
+      required: [status, progress, profileScore, resumeAt, errorCode]
+      properties:
+        status: { $ref: '#/components/schemas/Status' }
+        progress: { $ref: '#/components/schemas/Progress' }
+        profileScore: { type: [number, 'null'] }
+        resumeAt: { type: [string, 'null'], format: date-time }
+        errorCode: { type: [string, 'null'] }
+    Fix:
+      type: object
+      required: [ruleId, title, advice, repos, gain, effort, priority]
+      properties:
+        ruleId: { type: string }
+        title: { type: string }
+        advice: { type: string }
+        repos: { type: array, items: { type: string } }
+        gain:
+          type: number
+          description: Points that the profile score gains if every listed repository fixes this
+        effort: { type: integer, minimum: 1, maximum: 3 }
+        priority: { type: number }
+    Summary:
+      type: object
+      required:
+        - id
+        - login
+        - status
+        - rulesetVersion
+        - stale
+        - includeForks
+        - profileScore
+        - progress
+        - skipped
+        - categories
+        - fixes
+      properties:
+        id: { type: string, format: uuid }
+        login: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/Status' }
+        rulesetVersion: { type: string }
+        stale:
+          type: boolean
+          description: The result was made with an older version of the rules
+        includeForks: { type: boolean }
+        profileScore: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        reposTotal: { type: [integer, 'null'] }
+        reposAnalyzed: { type: [integer, 'null'] }
+        resumeAt: { type: [string, 'null'], format: date-time }
+        errorCode: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        progress: { $ref: '#/components/schemas/Progress' }
+        skipped:
+          type: object
+          description: Number of repositories that were not scored, by reason
+          additionalProperties: { type: integer }
+        categories:
+          type: array
+          items:
+            type: object
+            required: [category, score]
+            properties:
+              category: { $ref: '#/components/schemas/Category' }
+              score: { type: [number, 'null'] }
+        fixes:
+          type: array
+          items: { $ref: '#/components/schemas/Fix' }
+    Repo:
+      type: object
+      required: [id, fullName, score, skippedReason]
+      properties:
+        id: { type: integer }
+        fullName: { type: string }
+        description: { type: [string, 'null'] }
+        language: { type: [string, 'null'] }
+        topics: { type: array, items: { type: string } }
+        isFork: { type: boolean }
+        isArchived: { type: boolean }
+        pushedAt: { type: [string, 'null'], format: date-time }
+        repoType:
+          type: [string, 'null']
+          enum: [code, docs, config, null]
+        treeTruncated: { type: boolean }
+        score: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        skippedReason:
+          type: [string, 'null']
+          enum: [fork, archived, limit, not_found, empty, fetch_failed, null]
+    RuleResult:
+      type: object
+      required: [ruleId, title, applicable, points, maxPoints, evidence]
+      properties:
+        ruleId: { type: string }
+        title: { type: string }
+        category:
+          oneOf:
+            - { $ref: '#/components/schemas/Category' }
+            - { type: 'null' }
+        effort: { type: [integer, 'null'] }
+        applicable: { type: boolean }
+        points: { type: number }
+        maxPoints: { type: number }
+        evidence: { type: string }
+        advice: { type: [string, 'null'] }
+    RepoDetail:
+      allOf:
+        - $ref: '#/components/schemas/Repo'
+        - type: object
+          required: [rules]
+          properties:
+            rules:
+              type: array
+              items: { $ref: '#/components/schemas/RuleResult' }
+    HistoryEntry:
+      type: object
+      required: [id, rulesetVersion, stale, includeForks, profileScore, finishedAt]
+      properties:
+        id: { type: string, format: uuid }
+        rulesetVersion: { type: string }
+        stale: { type: boolean }
+        includeForks: { type: boolean }
+        profileScore: { type: [number, 'null'] }
+        reposAnalyzed: { type: [integer, 'null'] }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    Methodology:
+      type: object
+      required: [version, categories, rules, principles, limitations]
+      properties:
+        version: { type: string }
+        categories:
+          type: array
+          items:
+            type: object
+            required: [category, points]
+            properties:
+              category: { $ref: '#/components/schemas/Category' }
+              points: { type: number }
+        rules:
+          type: array
+          items:
+            type: object
+            required: [id, title, category, maxPoints, effort, method, limitation]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              category: { $ref: '#/components/schemas/Category' }
+              maxPoints: { type: number }
+              effort: { type: integer }
+              method: { type: string }
+              limitation: { type: string }
+        principles: { type: array, items: { type: string } }
+        limitations: { type: array, items: { type: string } }
