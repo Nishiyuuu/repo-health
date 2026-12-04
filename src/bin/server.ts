@@ -7,6 +7,7 @@ const app = await buildApp({
   github,
   config,
   metrics,
+  rateLimitThreshold: config.rateLimitThreshold,
   ...(config.webDir === undefined ? {} : { webDir: config.webDir }),
 });
 

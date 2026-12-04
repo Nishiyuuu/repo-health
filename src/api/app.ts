@@ -7,11 +7,14 @@ import { sep } from 'node:path';
 import { ZodError } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/pool.js';
+import { loadRateLimit } from '../db/rate-limit-state.js';
 import type { GitHubClient } from '../github/client.js';
 import type { Metrics } from '../metrics.js';
 import { describeMethodology } from '../scoring/methodology.js';
 import { ApiError, errorBody } from './errors.js';
 import { registerAnalysisRoutes } from './routes/analyses.js';
+
+const DEFAULT_RATE_LIMIT_THRESHOLD = 50;
 
 export type AppDeps = {
   db: Db;
@@ -21,6 +24,7 @@ export type AppDeps = {
   analysesPerHour?: number;
   eventIntervalMs?: number;
   metrics?: Metrics;
+  rateLimitThreshold?: number;
   // Folder with the built web app. When set, the API also serves it.
   webDir?: string;
 };
@@ -151,6 +155,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/methodology', async () => describeMethodology());
+
+  // Tells whether new analyses have to wait for GitHub, so the page can say so up front.
+  app.get('/api/status', async () => {
+    const info = await loadRateLimit(deps.db);
+    const now = (deps.now ?? (() => new Date()))();
+    const paused =
+      info !== null &&
+      info.remaining < (deps.rateLimitThreshold ?? DEFAULT_RATE_LIMIT_THRESHOLD) &&
+      info.resetAt > now;
+
+    return { github: { paused, resumeAt: paused ? info.resetAt : null } };
+  });
 
   app.get('/metrics', async (_request, reply) => {
     if (deps.metrics === undefined) {
