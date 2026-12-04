@@ -116,3 +116,26 @@ export async function getAnalysis(db: Db, id: string): Promise<Analysis | null> 
 
   return row === undefined ? null : toAnalysis(row);
 }
+
+export type StatusChange = {
+  resumeAt?: Date | null;
+  errorCode?: string | null;
+  finished?: boolean;
+};
+
+export async function setAnalysisStatus(
+  db: Db,
+  id: string,
+  status: AnalysisStatus,
+  change: StatusChange = {},
+): Promise<void> {
+  await db.query(
+    `UPDATE analyses
+     SET status = $2,
+         resume_at = $3,
+         error_code = $4,
+         finished_at = CASE WHEN $5::boolean THEN now() ELSE finished_at END
+     WHERE id = $1`,
+    [id, status, change.resumeAt ?? null, change.errorCode ?? null, change.finished ?? false],
+  );
+}

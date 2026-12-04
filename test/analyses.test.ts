@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createAnalysis, getAnalysis, upsertAccount } from '../src/db/analyses.js';
+import {
+  createAnalysis,
+  getAnalysis,
+  setAnalysisStatus,
+  upsertAccount,
+} from '../src/db/analyses.js';
 import { createTestDb, databaseUrl, type TestDb } from './helpers/db.js';
 
 describe.skipIf(databaseUrl === undefined)('accounts and analyses', () => {
@@ -67,5 +72,68 @@ describe.skipIf(databaseUrl === undefined)('accounts and analyses', () => {
 
   it('returns null for an unknown id', async () => {
     expect(await getAnalysis(testDb.db, '00000000-0000-0000-0000-000000000000')).toBeNull();
+  });
+});
+
+describe.skipIf(databaseUrl === undefined)('setAnalysisStatus', () => {
+  let testDb: TestDb;
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+  });
+
+  afterAll(async () => {
+    await testDb.drop();
+  });
+
+  async function freshAnalysis(login: string) {
+    const account = await upsertAccount(testDb.db, login);
+
+    return createAnalysis(testDb.db, { accountId: account.id, rulesetVersion: 'v1' });
+  }
+
+  it('changes the status and keeps the analysis unfinished', async () => {
+    const analysis = await freshAnalysis('status-a');
+
+    await setAnalysisStatus(testDb.db, analysis.id, 'running');
+
+    const found = await getAnalysis(testDb.db, analysis.id);
+    expect(found?.status).toBe('running');
+    expect(found?.finishedAt).toBeNull();
+  });
+
+  it('stores the time to resume when waiting for the rate limit', async () => {
+    const analysis = await freshAnalysis('status-b');
+    const resumeAt = new Date('2026-12-04T12:00:00Z');
+
+    await setAnalysisStatus(testDb.db, analysis.id, 'waiting_rate_limit', { resumeAt });
+
+    const found = await getAnalysis(testDb.db, analysis.id);
+    expect(found?.status).toBe('waiting_rate_limit');
+    expect(found?.resumeAt).toEqual(resumeAt);
+  });
+
+  it('records an error code and the finish time', async () => {
+    const analysis = await freshAnalysis('status-c');
+
+    await setAnalysisStatus(testDb.db, analysis.id, 'failed', {
+      errorCode: 'USER_NOT_FOUND',
+      finished: true,
+    });
+
+    const found = await getAnalysis(testDb.db, analysis.id);
+    expect(found?.errorCode).toBe('USER_NOT_FOUND');
+    expect(found?.finishedAt).not.toBeNull();
+  });
+
+  it('clears the resume time when the status changes again', async () => {
+    const analysis = await freshAnalysis('status-d');
+    await setAnalysisStatus(testDb.db, analysis.id, 'waiting_rate_limit', {
+      resumeAt: new Date('2026-12-04T12:00:00Z'),
+    });
+
+    await setAnalysisStatus(testDb.db, analysis.id, 'running');
+
+    expect((await getAnalysis(testDb.db, analysis.id))?.resumeAt).toBeNull();
   });
 });
