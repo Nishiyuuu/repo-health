@@ -190,4 +190,10 @@ export const getRepo = (id: string, repoId: string) =>
     RepoDetailSchema,
   );
 
+export const ServiceStatusSchema = z.object({
+  github: z.object({ paused: z.boolean(), resumeAt: z.string().nullable() }),
+});
+
+export const getServiceStatus = () => call('/api/status', ServiceStatusSchema);
+
 export const getMethodology = () => call('/api/methodology', MethodologySchema);

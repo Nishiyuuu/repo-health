@@ -23,6 +23,31 @@ describe('Home', () => {
     expect(screen.getByText('30 points')).toBeInTheDocument();
   });
 
+  it('says so when GitHub has no budget left, and when analyses will start', async () => {
+    mockApi({
+      'GET /api/methodology': METHODOLOGY,
+      'GET /api/status': { github: { paused: true, resumeAt: '2026-12-04T12:30:00.000Z' } },
+    });
+
+    renderHome();
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/request limit is used up/);
+    expect(screen.getByRole('status')).toHaveTextContent(/they start at \d\d:\d\d/);
+    expect(screen.getByRole('button', { name: 'Check repositories' })).toBeEnabled();
+  });
+
+  it('shows no notice when GitHub is available', async () => {
+    mockApi({
+      'GET /api/methodology': METHODOLOGY,
+      'GET /api/status': { github: { paused: false, resumeAt: null } },
+    });
+
+    renderHome();
+    await screen.findByText('README present');
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('still works when the methodology cannot be loaded', async () => {
     mockApi({});
 

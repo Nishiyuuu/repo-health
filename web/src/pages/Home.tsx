@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiError, getMethodology, startAnalysis } from '../api.js';
-import { CATEGORY_LABELS } from '../format.js';
+import { ApiError, getMethodology, getServiceStatus, startAnalysis } from '../api.js';
+import { CATEGORY_LABELS, formatTime } from '../format.js';
 import { isPlausibleLogin, normalizeLogin } from '../login.js';
 import { useAsync } from '../useAsync.js';
 
@@ -37,6 +37,25 @@ function HowItScores() {
         <Link to="/methodology">Read the full method.</Link>
       </p>
     </section>
+  );
+}
+
+function PausedNotice() {
+  const load = useCallback(() => getServiceStatus(), []);
+  const { state } = useAsync(load);
+
+  if (state.status !== 'ready' || !state.data.github.paused) {
+    return null;
+  }
+
+  const { resumeAt } = state.data.github;
+
+  return (
+    <p className="notice" role="status">
+      GitHub&apos;s request limit is used up for now. New analyses are accepted and wait in the
+      queue
+      {resumeAt === null ? '.' : `; they start at ${formatTime(resumeAt)}.`}
+    </p>
   );
 }
 
@@ -76,6 +95,8 @@ export function Home() {
         Enter a GitHub username. Repo Health checks the public repositories, gives a score from 0 to
         100 and lists what to fix first, with the evidence behind every point.
       </p>
+
+      <PausedNotice />
 
       <form className="login-form" onSubmit={(event) => void submit(event)} noValidate>
         <div className="field">
