@@ -1,0 +1,120 @@
+import { setAnalysisStatus } from '../db/analyses.js';
+import type { Db } from '../db/pool.js';
+import { RateLimitError } from '../github/errors.js';
+import {
+  claim,
+  complete,
+  fail,
+  recoverStale,
+  reschedule,
+  type Job,
+  type JobKind,
+} from '../queue/queue.js';
+
+export type Handler = (job: Job) => Promise<void>;
+
+export type WorkerOptions = {
+  db: Db;
+  handlers: Record<JobKind, Handler>;
+  now?: () => Date;
+  maxAttempts?: number;
+  staleAfterMs?: number;
+  retryDelayMs?: (attempt: number) => number;
+};
+
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_STALE_AFTER_MS = 5 * 60_000;
+
+function defaultRetryDelay(attempt: number): number {
+  return 5_000 * 2 ** (attempt - 1);
+}
+
+export class Worker {
+  private readonly db: Db;
+  private readonly handlers: Record<JobKind, Handler>;
+  private readonly now: () => Date;
+  private readonly maxAttempts: number;
+  private readonly staleAfterMs: number;
+  private readonly retryDelayMs: (attempt: number) => number;
+
+  constructor(options: WorkerOptions) {
+    this.db = options.db;
+    this.handlers = options.handlers;
+    this.now = options.now ?? (() => new Date());
+    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+    this.retryDelayMs = options.retryDelayMs ?? defaultRetryDelay;
+  }
+
+  // Takes one job if there is one. Returns false when the queue had nothing to do.
+  async runOnce(): Promise<boolean> {
+    await recoverStale(this.db, this.now(), this.staleAfterMs);
+
+    const job = await claim(this.db, this.now());
+
+    if (job === null) {
+      return false;
+    }
+
+    await setAnalysisStatus(this.db, job.analysisId, 'running');
+
+    try {
+      await this.handlers[job.kind](job);
+      await complete(this.db, job.id);
+    } catch (error) {
+      await this.handleFailure(job, error);
+    }
+
+    return true;
+  }
+
+  async run(signal: AbortSignal, idleMs = 1_000): Promise<void> {
+    while (!signal.aborted) {
+      const worked = await this.runOnce();
+
+      if (!worked) {
+        await sleep(idleMs, signal);
+      }
+    }
+  }
+
+  private async handleFailure(job: Job, error: unknown): Promise<void> {
+    if (error instanceof RateLimitError) {
+      await reschedule(this.db, job.id, error.resetAt);
+      await setAnalysisStatus(this.db, job.analysisId, 'waiting_rate_limit', {
+        resumeAt: error.resetAt,
+      });
+
+      return;
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (job.attempts < this.maxAttempts) {
+      const retryAt = new Date(this.now().getTime() + this.retryDelayMs(job.attempts));
+      await fail(this.db, job.id, message, retryAt);
+
+      return;
+    }
+
+    await fail(this.db, job.id, message, null);
+    await setAnalysisStatus(this.db, job.analysisId, 'failed', {
+      errorCode: error instanceof Error ? error.name : 'UNKNOWN',
+      finished: true,
+    });
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+
+    signal.addEventListener('abort', done);
+  });
+}
