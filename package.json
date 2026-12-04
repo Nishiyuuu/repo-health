@@ -7,7 +7,7 @@
   },
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/bin/server.js",
   "directories": {
     "doc": "docs"
   },
@@ -17,7 +17,12 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/bin/server.ts",
+    "dev:worker": "tsx watch src/bin/worker.ts",
+    "start": "node dist/bin/server.js",
+    "start:worker": "node dist/bin/worker.js"
   },
   "repository": {
     "type": "git",
