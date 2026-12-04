@@ -151,7 +151,30 @@ test.describe('Deleting the data of an account', () => {
     await page.getByRole('button', { name: 'Delete the data of demo-user' }).click();
     await expect(page.getByRole('status')).toContainText('was deleted');
 
+    // The API no longer knows the analysis, and the page says so.
+    const analysisId = resultUrl.split('/').pop() ?? '';
+    const gone = await request.get(`/api/analyses/${analysisId}`);
+
+    expect(gone.status(), await gone.text()).toBe(404);
+
+    const answers: string[] = [];
+
+    page.on('response', (response) => {
+      if (response.url().includes('/api/')) {
+        answers.push(`${response.status()} ${response.url()}`);
+      }
+    });
+
     await page.goto(resultUrl);
-    await expect(page.getByRole('heading', { name: 'Analysis not found' })).toBeVisible();
+
+    try {
+      await expect(page.getByRole('heading', { name: 'Analysis not found' })).toBeVisible();
+    } catch (error) {
+      const shown = await page.locator('main').innerText();
+
+      throw new Error(`The page showed: ${shown}\nAPI answers: ${answers.join(', ')}`, {
+        cause: error,
+      });
+    }
   });
 });
