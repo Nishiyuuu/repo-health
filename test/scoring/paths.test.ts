@@ -141,6 +141,27 @@ describe('classifyRepoType', () => {
     expect(classifyRepoType([])).toBe('docs');
   });
 
+  it('does not let tooling files turn a small code project into a config one', () => {
+    const tree = files(
+      'README.md',
+      'src/index.ts',
+      'test/index.test.ts',
+      'package.json',
+      'package-lock.json',
+      'tsconfig.json',
+      '.github/workflows/ci.yml',
+      'eslint.config.mjs',
+    );
+
+    expect(classifyRepoType(tree)).toBe('code');
+  });
+
+  it('still sees a repository of real config files as config', () => {
+    expect(classifyRepoType(files('README.md', 'a.yml', 'b.yml', 'settings/c.json'))).toBe(
+      'config',
+    );
+  });
+
   it('does not count vendored files', () => {
     const vendored = Array.from({ length: 50 }, (_, i) => `node_modules/p/f${i}.js`);
 

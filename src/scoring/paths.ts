@@ -99,6 +99,20 @@ export function isSecretPath(path: string): boolean {
   return /\.(pem|key|p12|pfx)$/i.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)$/.test(name);
 }
 
+// Files that every project has next to its real content. They must not make a code project look like a config one.
+function isToolingFile(path: string): boolean {
+  const name = baseName(path);
+
+  return (
+    path.startsWith('.github/') ||
+    MANIFESTS.includes(name) ||
+    Object.values(LOCKFILES_BY_MANIFEST).some((names) => names.includes(name)) ||
+    /^(tsconfig|jsconfig)[^/]*\.json$/.test(name) ||
+    /^\.?(eslintrc|prettierrc|babelrc|editorconfig)/.test(name) ||
+    /^(eslint|prettier|vitest|vite|jest|webpack|rollup)\.config\./.test(name)
+  );
+}
+
 export function classifyRepoType(files: FileEntry[]): RepoType {
   let code = 0;
   let docs = 0;
@@ -115,7 +129,7 @@ export function classifyRepoType(files: FileEntry[]): RepoType {
       code += 1;
     } else if (DOC_EXTENSIONS.has(extension)) {
       docs += 1;
-    } else if (CONFIG_EXTENSIONS.has(extension)) {
+    } else if (CONFIG_EXTENSIONS.has(extension) && !isToolingFile(file.path)) {
       config += 1;
     }
   }
