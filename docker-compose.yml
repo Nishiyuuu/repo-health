@@ -15,5 +15,28 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://repohealth:repohealth@db:5432/repohealth
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      PORT: '3000'
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ['node', 'dist/bin/worker.js']
+    environment:
+      DATABASE_URL: postgres://repohealth:repohealth@db:5432/repohealth
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   db-data:

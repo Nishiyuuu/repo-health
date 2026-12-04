@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+.git
+.env
+private-notes
+test
+docs
+*.md
