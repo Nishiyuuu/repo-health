@@ -4,7 +4,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryCache } from '../../src/github/cache.js';
 import { GitHubClient } from '../../src/github/client.js';
-import { NotFoundError, RateLimitError } from '../../src/github/errors.js';
+import { InvalidLoginError, NotFoundError, RateLimitError } from '../../src/github/errors.js';
 
 const REPOS: unknown = JSON.parse(readFileSync('test/fixtures/repos.json', 'utf-8'));
 const REPO_LIST = Array.isArray(REPOS) ? REPOS : [];
@@ -42,6 +42,63 @@ describe('GitHub contract: users', () => {
     );
 
     await expect(new GitHubClient().getUser('ghost')).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('GitHub contract: repository existence', () => {
+  it('is true for a repository of that owner, whatever the letter case', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/hello', () =>
+        HttpResponse.json({ full_name: 'OctoCat/Hello' }),
+      ),
+    );
+
+    await expect(new GitHubClient().repoExists('octocat', 'hello')).resolves.toBe(true);
+  });
+
+  it('is false when GitHub has no such repository', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/missing', () =>
+        HttpResponse.json({ message: 'Not Found' }, { status: 404 }),
+      ),
+    );
+
+    await expect(new GitHubClient().repoExists('octocat', 'missing')).resolves.toBe(false);
+  });
+
+  it('is false when the repository now belongs to another owner', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/moved', () =>
+        HttpResponse.json({ full_name: 'someone-else/moved' }),
+      ),
+    );
+
+    await expect(new GitHubClient().repoExists('octocat', 'moved')).resolves.toBe(false);
+  });
+
+  it('does not hide other failures', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/limited', () =>
+        HttpResponse.json(
+          { message: 'API rate limit exceeded' },
+          {
+            status: 403,
+            headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' },
+          },
+        ),
+      ),
+    );
+
+    await expect(new GitHubClient().repoExists('octocat', 'limited')).rejects.toBeInstanceOf(
+      RateLimitError,
+    );
+  });
+
+  it('refuses names that could change the path', async () => {
+    const client = new GitHubClient();
+
+    await expect(client.repoExists('octocat', '../users')).rejects.toThrow();
+    await expect(client.repoExists('octo/cat', 'hello')).rejects.toBeInstanceOf(InvalidLoginError);
   });
 });
 

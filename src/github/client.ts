@@ -1,4 +1,10 @@
-import { GitHubApiError, GitHubError, InvalidLoginError, RateLimitError } from './errors.js';
+import {
+  GitHubApiError,
+  GitHubError,
+  InvalidLoginError,
+  NotFoundError,
+  RateLimitError,
+} from './errors.js';
 import { RateLimitGuard } from './guard.js';
 import { isValidLogin, isValidRepoName } from '../login.js';
 import { parseRateLimit } from './rate-limit.js';
@@ -9,6 +15,7 @@ import { request, type RequestOptions, type RequestResult } from './request.js';
 import {
   CommitsSchema,
   FileContentSchema,
+  RepoRefSchema,
   ReposSchema,
   TreeSchema,
   UserSchema,
@@ -93,6 +100,28 @@ export class GitHubClient {
     }
 
     return parsed.data;
+  }
+
+  // Whether a public repository exists. Its owner is read from the answer, so a repository
+  // that was moved to another owner does not count as one of this account.
+  async repoExists(owner: string, repo: string): Promise<boolean> {
+    assertValidLogin(owner);
+    assertValidRepoName(repo);
+
+    try {
+      const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}`);
+      const parsed = RepoRefSchema.safeParse(body);
+
+      return (
+        parsed.success && parsed.data.full_name.toLowerCase() === `${owner}/${repo}`.toLowerCase()
+      );
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        return false;
+      }
+
+      throw error;
+    }
   }
 
   async listRepos(login: string, maxPages = DEFAULT_MAX_PAGES): Promise<Repo[]> {

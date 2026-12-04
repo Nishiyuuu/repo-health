@@ -24,6 +24,8 @@ export const UserSchema = z.object({
 
 export type User = z.infer<typeof UserSchema>;
 
+export const RepoRefSchema = z.object({ full_name: z.string() });
+
 export const TreeSchema = z.object({
   truncated: z.boolean(),
   tree: z.array(
