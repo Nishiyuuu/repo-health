@@ -1,9 +1,11 @@
 import { loadConfig, type Config } from '../config.js';
 import { PgHttpCache } from '../db/pg-cache.js';
 import { createPool, type Db } from '../db/pool.js';
+import { saveRateLimit } from '../db/rate-limit-state.js';
 import { migrate } from '../db/migrate.js';
 import { GitHubClient } from '../github/client.js';
 import { RateLimitGuard } from '../github/guard.js';
+import type { RateLimitInfo } from '../github/rate-limit.js';
 import { createLogger, type Logger } from '../log.js';
 import { Metrics } from '../metrics.js';
 
@@ -14,6 +16,25 @@ export type Runtime = {
   metrics: Metrics;
   log: Logger;
 };
+
+const SAVE_EVERY_MS = 2000;
+
+// Shares the reading with the other process, at most every few seconds. A reading that
+// is below the threshold is always saved, because that is the one that people need to see.
+function recordRateLimit(db: Db, threshold: number, log: Logger) {
+  let lastSavedAt = 0;
+
+  return (info: RateLimitInfo): void => {
+    const now = Date.now();
+
+    if (now - lastSavedAt < SAVE_EVERY_MS && info.remaining >= threshold) {
+      return;
+    }
+
+    lastSavedAt = now;
+    saveRateLimit(db, info).catch(() => log('warn', 'could not save the rate limit'));
+  };
+}
 
 export async function createRuntime(
   env: Record<string, string | undefined> = process.env,
@@ -37,7 +58,10 @@ export async function createRuntime(
   const github = new GitHubClient({
     ...(config.githubToken === undefined ? {} : { token: config.githubToken }),
     cache: new PgHttpCache(db),
-    guard: new RateLimitGuard({ threshold: config.rateLimitThreshold }),
+    guard: new RateLimitGuard({
+      threshold: config.rateLimitThreshold,
+      onUpdate: recordRateLimit(db, config.rateLimitThreshold, log),
+    }),
     metrics,
   });
 

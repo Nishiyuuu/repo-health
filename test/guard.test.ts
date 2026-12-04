@@ -66,4 +66,15 @@ describe('RateLimitGuard', () => {
 
     expect(() => guard.check()).not.toThrow();
   });
+
+  it('reports every reading and ignores a response without limit headers', () => {
+    const seen: number[] = [];
+    const guard = new RateLimitGuard({ onUpdate: (info) => seen.push(info.remaining) });
+
+    guard.update({ limit: 5000, remaining: 4000, resetAt: RESET_AT });
+    guard.update(null);
+    guard.update({ limit: 5000, remaining: 3999, resetAt: RESET_AT });
+
+    expect(seen).toEqual([4000, 3999]);
+  });
 });
