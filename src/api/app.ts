@@ -8,6 +8,7 @@ import type { Db } from '../db/pool.js';
 import type { GitHubClient } from '../github/client.js';
 import { describeMethodology } from '../scoring/methodology.js';
 import { ApiError, errorBody } from './errors.js';
+import { registerAnalysisRoutes } from './routes/analyses.js';
 
 export type AppDeps = {
   db: Db;
@@ -99,6 +100,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/methodology', async () => describeMethodology());
+
+  await registerAnalysisRoutes(app, deps);
 
   return app;
 }
