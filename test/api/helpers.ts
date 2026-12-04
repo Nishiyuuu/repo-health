@@ -12,6 +12,9 @@ export type FakeGitHub = AppDeps['github'] & {
   lookups: string[];
   known: Record<string, number>;
   fail: Error | null;
+  // Repositories that exist, as "owner/name" in lower case.
+  existingRepos: Set<string>;
+  repoChecks: string[];
 };
 
 export function fakeGitHub(knownUsers: Record<string, number> = { octocat: 583231 }): FakeGitHub {
@@ -20,6 +23,17 @@ export function fakeGitHub(knownUsers: Record<string, number> = { octocat: 58323
     lookups,
     known: knownUsers,
     fail: null,
+    existingRepos: new Set<string>(),
+    repoChecks: [],
+    async repoExists(owner: string, name: string) {
+      fake.repoChecks.push(`${owner}/${name}`);
+
+      if (fake.fail !== null) {
+        throw fake.fail;
+      }
+
+      return fake.existingRepos.has(`${owner}/${name}`.toLowerCase());
+    },
     async getUser(login: string) {
       lookups.push(login);
 

@@ -6,6 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/api/app.js';
 import type { Db } from '../../src/db/pool.js';
 
+const NO_GITHUB = {
+  getUser: async () => ({ login: 'x', id: 1 }),
+  repoExists: async () => false,
+};
+
 const INDEX = '<!doctype html><title>Repo Health</title><div id="root"></div>';
 
 describe('serving the web app', () => {
@@ -24,13 +29,13 @@ describe('serving the web app', () => {
     await writeFile(join(dir, 'assets', 'app-abc123.js'), 'console.log(1);');
     app = await buildApp({
       db,
-      github: { getUser: async () => ({ login: 'x', id: 1 }) },
+      github: NO_GITHUB,
       config,
       webDir: dir,
     });
     plain = await buildApp({
       db,
-      github: { getUser: async () => ({ login: 'x', id: 1 }) },
+      github: NO_GITHUB,
       config,
     });
   });

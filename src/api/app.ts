@@ -19,7 +19,7 @@ const DEFAULT_RATE_LIMIT_THRESHOLD = 50;
 
 export type AppDeps = {
   db: Db;
-  github: Pick<GitHubClient, 'getUser'>;
+  github: Pick<GitHubClient, 'getUser' | 'repoExists'>;
   config: Pick<Config, 'frontendOrigin' | 'trustProxy' | 'cacheTtlHours'>;
   now?: () => Date;
   analysesPerHour?: number;
