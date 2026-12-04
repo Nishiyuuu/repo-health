@@ -6,7 +6,7 @@
     "node": ">=24"
   },
   "version": "1.0.0",
-  "description": "",
+  "description": "Scores the public repositories of a GitHub account and explains every point",
   "main": "dist/bin/server.js",
   "directories": {
     "doc": "docs"
@@ -32,9 +32,17 @@
     "type": "git",
     "url": "git+https://github.com/Nishiyuuu/repo-health.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "github",
+    "repository",
+    "health",
+    "scoring",
+    "typescript",
+    "fastify",
+    "postgres"
+  ],
+  "author": "Nishiyuu",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/Nishiyuuu/repo-health/issues"
   },
