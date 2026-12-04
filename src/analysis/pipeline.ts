@@ -10,6 +10,7 @@ import { isTestPath, isWorkflowFile } from '../scoring/paths.js';
 import { profileScore, evaluateRepo } from '../scoring/score.js';
 import { buildSnapshot, countActiveWeeks } from '../scoring/snapshot.js';
 import type { FileEntry, LatestRun } from '../scoring/types.js';
+import type { Metrics } from '../metrics.js';
 import { RetryLaterError, type Handler } from '../worker/worker.js';
 
 export type GitHubApi = Pick<
@@ -21,6 +22,7 @@ export type PipelineDeps = {
   db: Db;
   github: GitHubApi;
   now?: () => Date;
+  metrics?: Metrics;
 };
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -337,6 +339,16 @@ export async function handleFinalize(deps: PipelineDeps, job: Job): Promise<void
     scored.rows.length,
   ]);
   await setAnalysisStatus(deps.db, job.analysisId, 'done', { finished: true });
+
+  const started = await getAnalysis(deps.db, job.analysisId);
+
+  if (started !== null && deps.metrics !== undefined) {
+    deps.metrics.set(
+      'last_analysis_duration_seconds',
+      (now.getTime() - started.createdAt.getTime()) / 1000,
+    );
+    deps.metrics.increment('analyses_finished_total');
+  }
 }
 
 export function createHandlers(deps: PipelineDeps): Record<JobKind, Handler> {

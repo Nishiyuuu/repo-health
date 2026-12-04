@@ -1,6 +1,8 @@
 import { setAnalysisStatus } from '../db/analyses.js';
 import type { Db } from '../db/pool.js';
 import { RateLimitError } from '../github/errors.js';
+import { silentLogger, type Logger } from '../log.js';
+import type { Metrics } from '../metrics.js';
 import {
   claim,
   complete,
@@ -32,6 +34,8 @@ export type WorkerOptions = {
   maxAttempts?: number;
   staleAfterMs?: number;
   retryDelayMs?: (attempt: number) => number;
+  log?: Logger;
+  metrics?: Metrics;
 };
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -48,6 +52,8 @@ export class Worker {
   private readonly maxAttempts: number;
   private readonly staleAfterMs: number;
   private readonly retryDelayMs: (attempt: number) => number;
+  private readonly log: Logger;
+  private readonly metrics: Metrics | undefined;
 
   constructor(options: WorkerOptions) {
     this.db = options.db;
@@ -56,6 +62,8 @@ export class Worker {
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     this.staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
     this.retryDelayMs = options.retryDelayMs ?? defaultRetryDelay;
+    this.log = options.log ?? silentLogger;
+    this.metrics = options.metrics;
   }
 
   // Takes one job if there is one. Returns false when the queue had nothing to do.
@@ -70,9 +78,13 @@ export class Worker {
 
     await setAnalysisStatus(this.db, job.analysisId, 'running');
 
+    const startedAt = Date.now();
+
     try {
       await this.handlers[job.kind](job);
       await complete(this.db, job.id);
+      this.log('info', 'job done', { jobId: job.id, kind: job.kind, ms: Date.now() - startedAt });
+      this.metrics?.increment('jobs_total', { kind: job.kind, result: 'done' });
     } catch (error) {
       await this.handleFailure(job, error);
     }
@@ -91,6 +103,26 @@ export class Worker {
   }
 
   private async handleFailure(job: Job, error: unknown): Promise<void> {
+    const result =
+      error instanceof RateLimitError
+        ? 'rate_limited'
+        : error instanceof RetryLaterError
+          ? 'waiting'
+          : 'error';
+
+    this.metrics?.increment('jobs_total', { kind: job.kind, result });
+
+    if (result === 'error') {
+      this.log('warn', 'job failed', {
+        jobId: job.id,
+        kind: job.kind,
+        attempt: job.attempts,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+    } else {
+      this.log('info', 'job postponed', { jobId: job.id, kind: job.kind, reason: result });
+    }
+
     if (error instanceof RateLimitError) {
       await reschedule(this.db, job.id, error.resetAt);
       await setAnalysisStatus(this.db, job.analysisId, 'waiting_rate_limit', {

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, databaseUrl, type TestDb } from '../helpers/db.js';
+import { Metrics } from '../../src/metrics.js';
 import { FRONTEND, makeApp } from './helpers.js';
 
 describe.skipIf(databaseUrl === undefined)('API basics', () => {
@@ -74,5 +75,22 @@ describe.skipIf(databaseUrl === undefined)('API basics', () => {
 
     expect(response.statusCode).toBe(413);
     expect(response.json().error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  it('hides /metrics when no registry is configured', async () => {
+    expect((await app.inject({ method: 'GET', url: '/metrics' })).statusCode).toBe(404);
+  });
+
+  it('prints metrics in the text format when a registry is configured', async () => {
+    const metrics = new Metrics();
+    metrics.increment('github_requests_total', { outcome: 'ok' });
+    const { app: withMetrics } = await makeApp(testDb.db, { metrics });
+
+    const response = await withMetrics.inject({ method: 'GET', url: '/metrics' });
+    await withMetrics.close();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/plain');
+    expect(response.body).toContain('github_requests_total{outcome="ok"} 1');
   });
 });

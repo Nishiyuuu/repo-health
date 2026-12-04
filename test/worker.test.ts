@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createAnalysis, getAnalysis, upsertAccount } from '../src/db/analyses.js';
 import { NotFoundError, RateLimitError } from '../src/github/errors.js';
 import { claim, enqueue, type Job, type JobKind } from '../src/queue/queue.js';
+import { createLogger } from '../src/log.js';
+import { Metrics } from '../src/metrics.js';
 import { RetryLaterError, Worker, type Handler } from '../src/worker/worker.js';
 import { createTestDb, databaseUrl, type TestDb } from './helpers/db.js';
 
@@ -179,6 +181,57 @@ describe.skipIf(databaseUrl === undefined)('Worker', () => {
 
     expect(worked).toBe(true);
     expect((await jobState()).state).toBe('done');
+  });
+
+  it('logs finished jobs and counts them', async () => {
+    const lines: string[] = [];
+    const metrics = new Metrics();
+    await enqueue(testDb.db, { analysisId, kind: 'finalize', runAfter: seconds(-1) });
+    const worker = new Worker({
+      db: testDb.db,
+      handlers: {
+        list_repos: async () => {},
+        analyze_repo: async () => {},
+        finalize: async () => {},
+      },
+      now: () => clock,
+      log: createLogger((line) => lines.push(line)),
+      metrics,
+    });
+
+    await worker.runOnce();
+
+    expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({
+      level: 'info',
+      msg: 'job done',
+      kind: 'finalize',
+    });
+    expect(metrics.value('jobs_total', { kind: 'finalize', result: 'done' })).toBe(1);
+  });
+
+  it('logs a failed job without the error message, which may carry sensitive text', async () => {
+    const lines: string[] = [];
+    const metrics = new Metrics();
+    await enqueue(testDb.db, { analysisId, kind: 'finalize', runAfter: seconds(-1) });
+    const worker = new Worker({
+      db: testDb.db,
+      handlers: {
+        list_repos: async () => {},
+        analyze_repo: async () => {},
+        finalize: async () => {
+          throw new Error('connect failed for postgres://user:secret@host/db');
+        },
+      },
+      now: () => clock,
+      log: createLogger((line) => lines.push(line)),
+      metrics,
+    });
+
+    await worker.runOnce();
+
+    expect(lines.join('\n')).not.toContain('secret');
+    expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({ level: 'warn', msg: 'job failed' });
+    expect(metrics.value('jobs_total', { kind: 'finalize', result: 'error' })).toBe(1);
   });
 
   it('stops the loop when the signal is aborted', async () => {

@@ -6,6 +6,7 @@ import { ZodError } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/pool.js';
 import type { GitHubClient } from '../github/client.js';
+import type { Metrics } from '../metrics.js';
 import { describeMethodology } from '../scoring/methodology.js';
 import { ApiError, errorBody } from './errors.js';
 import { registerAnalysisRoutes } from './routes/analyses.js';
@@ -17,6 +18,7 @@ export type AppDeps = {
   now?: () => Date;
   analysesPerHour?: number;
   eventIntervalMs?: number;
+  metrics?: Metrics;
 };
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -101,6 +103,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/methodology', async () => describeMethodology());
+
+  app.get('/metrics', async (_request, reply) => {
+    if (deps.metrics === undefined) {
+      return reply.status(404).send(errorBody('NOT_FOUND', 'Not found'));
+    }
+
+    return reply.header('content-type', 'text/plain; version=0.0.4').send(deps.metrics.render());
+  });
 
   await registerAnalysisRoutes(app, deps);
 
