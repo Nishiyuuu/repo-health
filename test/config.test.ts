@@ -1,0 +1,51 @@
+import { describe, it, expect } from 'vitest';
+import { loadConfig } from '../src/config.js';
+
+const BASE = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
+
+describe('loadConfig', () => {
+  it('applies defaults', () => {
+    const config = loadConfig(BASE);
+
+    expect(config).toEqual({
+      databaseUrl: BASE.DATABASE_URL,
+      githubToken: undefined,
+      port: 3000,
+      cacheTtlHours: 6,
+      rateLimitThreshold: 50,
+    });
+  });
+
+  it('reads values from the environment', () => {
+    const config = loadConfig({
+      ...BASE,
+      GITHUB_TOKEN: 'abc',
+      PORT: '8080',
+      CACHE_TTL_HOURS: '1.5',
+      RATE_LIMIT_THRESHOLD: '10',
+    });
+
+    expect(config.githubToken).toBe('abc');
+    expect(config.port).toBe(8080);
+    expect(config.cacheTtlHours).toBe(1.5);
+    expect(config.rateLimitThreshold).toBe(10);
+  });
+
+  it('treats an empty token as no token', () => {
+    expect(loadConfig({ ...BASE, GITHUB_TOKEN: '  ' }).githubToken).toBeUndefined();
+  });
+
+  it('fails without a database url', () => {
+    expect(() => loadConfig({})).toThrow('DATABASE_URL');
+  });
+
+  it.each(['0', '70000', 'abc'])('rejects port %s', (port) => {
+    expect(() => loadConfig({ ...BASE, PORT: port })).toThrow('PORT');
+  });
+
+  it('does not put secret values into the error message', () => {
+    expect(() => loadConfig({ ...BASE, GITHUB_TOKEN: 'ghp_secret', PORT: 'x' })).not.toThrow(
+      /ghp_secret/,
+    );
+  });
+});
