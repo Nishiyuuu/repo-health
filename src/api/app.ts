@@ -12,6 +12,7 @@ import type { GitHubClient } from '../github/client.js';
 import type { Metrics } from '../metrics.js';
 import { describeMethodology } from '../scoring/methodology.js';
 import { ApiError, errorBody } from './errors.js';
+import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAnalysisRoutes } from './routes/analyses.js';
 
 const DEFAULT_RATE_LIMIT_THRESHOLD = 50;
@@ -177,6 +178,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   await registerAnalysisRoutes(app, deps);
+  await registerAccountRoutes(app, deps);
 
   return app;
 }

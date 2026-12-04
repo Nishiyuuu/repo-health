@@ -207,3 +207,19 @@ export async function findAccount(db: Queryable, login: string): Promise<Account
         githubId: row.github_id === null ? null : Number(row.github_id),
       };
 }
+
+export async function listFinishedAnalyses(
+  db: Queryable,
+  accountId: number,
+  limit: number,
+): Promise<Analysis[]> {
+  const result = await db.query<AnalysisRow>(
+    `SELECT ${ANALYSIS_COLUMNS} FROM analyses
+     WHERE account_id = $1 AND status = 'done'
+     ORDER BY finished_at DESC, created_at DESC
+     LIMIT $2`,
+    [accountId, limit],
+  );
+
+  return result.rows.map(toAnalysis);
+}
