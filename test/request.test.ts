@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { GitHubApiError, NotFoundError, RateLimitError } from '../src/github/errors.js';
+import {
+  GitHubApiError,
+  NetworkError,
+  NotFoundError,
+  RateLimitError,
+} from '../src/github/errors.js';
 import { request } from '../src/github/request.js';
 
 const URL_OK = 'https://api.github.com/users/octocat';
@@ -157,5 +162,40 @@ describe('request errors', () => {
     );
 
     await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe('request network failures', () => {
+  it('wraps a failed fetch in NetworkError', async () => {
+    const fakeFetch: typeof fetch = async () => {
+      throw new TypeError('fetch failed');
+    };
+
+    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toBeInstanceOf(NetworkError);
+  });
+
+  it('passes an abort signal to fetch', async () => {
+    const { fakeFetch, calls } = makeFakeFetch();
+
+    await request(URL_OK, { fetchFn: fakeFetch, timeoutMs: 5000 });
+
+    expect(calls[0]?.init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('aborts a request that takes longer than the timeout', async () => {
+    const hangingFetch: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+
+    await expect(request(URL_OK, { fetchFn: hangingFetch, timeoutMs: 20 })).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+  });
+
+  it('throws GitHubApiError when a 200 response is not JSON', async () => {
+    const { fakeFetch } = makeFakeFetch(() => new Response('oops', { status: 200 }));
+
+    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toBeInstanceOf(GitHubApiError);
   });
 });

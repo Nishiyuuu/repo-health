@@ -1,9 +1,12 @@
-import { GitHubApiError, NotFoundError, RateLimitError } from './errors.js';
+import { GitHubApiError, NetworkError, NotFoundError, RateLimitError } from './errors.js';
+
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type RequestOptions = {
   token?: string;
   fetchFn?: typeof fetch;
   now?: () => number;
+  timeoutMs?: number;
 };
 
 export type RequestResult = {
@@ -24,13 +27,26 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     headers['Authorization'] = `Bearer ${options.token}`;
   }
 
-  const response = await fetchFn(url, { headers });
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  let response: Response;
+
+  try {
+    response = await fetchFn(url, { headers, signal });
+  } catch (cause) {
+    throw new NetworkError(url, { cause });
+  }
 
   if (!response.ok) {
     await throwForStatus(url, response, options.now ?? Date.now);
   }
 
-  const body: unknown = await response.json();
+  let body: unknown;
+
+  try {
+    body = await response.json();
+  } catch {
+    throw new GitHubApiError(response.status, 'GitHub returned a body that is not JSON');
+  }
 
   return { body, headers: response.headers };
 }
