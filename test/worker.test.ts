@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createAnalysis, getAnalysis, upsertAccount } from '../src/db/analyses.js';
 import { NotFoundError, RateLimitError } from '../src/github/errors.js';
 import { claim, enqueue, type Job, type JobKind } from '../src/queue/queue.js';
-import { Worker, type Handler } from '../src/worker/worker.js';
+import { RetryLaterError, Worker, type Handler } from '../src/worker/worker.js';
 import { createTestDb, databaseUrl, type TestDb } from './helpers/db.js';
 
 const NOW = new Date('2026-12-04T10:00:00Z');
@@ -154,6 +154,20 @@ describe.skipIf(databaseUrl === undefined)('Worker', () => {
     clock = seconds(300);
 
     expect(await worker.runOnce()).toBe(false);
+  });
+
+  it('puts a job back without counting the attempt when the handler asks to wait', async () => {
+    await enqueue(testDb.db, { analysisId, kind: 'finalize', runAfter: seconds(-1) });
+
+    await makeWorker(async () => {
+      throw new RetryLaterError(seconds(2));
+    }).runOnce();
+
+    const row = await jobState();
+    expect(row.state).toBe('queued');
+    expect(row.attempts).toBe(0);
+    expect(row.run_after).toEqual(seconds(2));
+    expect((await getAnalysis(testDb.db, analysisId))?.status).toBe('running');
   });
 
   it('picks up a job whose worker died', async () => {

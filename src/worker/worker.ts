@@ -13,6 +13,18 @@ import {
 
 export type Handler = (job: Job) => Promise<void>;
 
+// A handler throws this when it cannot go on yet, for example while other jobs are still running.
+// The job goes back to the queue and the attempt is not counted.
+export class RetryLaterError extends Error {
+  readonly runAfter: Date;
+
+  constructor(runAfter: Date) {
+    super(`Retry later, at ${runAfter.toISOString()}`);
+    this.name = 'RetryLaterError';
+    this.runAfter = runAfter;
+  }
+}
+
 export type WorkerOptions = {
   db: Db;
   handlers: Record<JobKind, Handler>;
@@ -84,6 +96,12 @@ export class Worker {
       await setAnalysisStatus(this.db, job.analysisId, 'waiting_rate_limit', {
         resumeAt: error.resetAt,
       });
+
+      return;
+    }
+
+    if (error instanceof RetryLaterError) {
+      await reschedule(this.db, job.id, error.runAfter);
 
       return;
     }
