@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { loadConfig } from '../src/config.js';
 
@@ -49,6 +50,7 @@ describe('loadConfig', () => {
   it('reads the folder of the built web app, and treats an empty one as unset', () => {
     expect(loadConfig({ ...BASE, WEB_DIR: '/app/web/dist' }).webDir).toBe('/app/web/dist');
     expect(loadConfig({ ...BASE, WEB_DIR: '' }).webDir).toBeUndefined();
+    expect(loadConfig({ ...BASE, WEB_DIR: 'web/dist' }).webDir).toBe(resolve('web/dist'));
   });
 
   it('reads the address of a stand-in for GitHub, and treats an empty one as unset', () => {

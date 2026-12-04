@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import * as z from 'zod';
 
 const ConfigSchema = z.object({
@@ -45,6 +46,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     frontendOrigin: values.FRONTEND_ORIGIN,
     trustProxy: values.TRUST_PROXY === 'true',
     githubApiUrl: values.GITHUB_API_URL,
-    webDir: values.WEB_DIR === undefined || values.WEB_DIR === '' ? undefined : values.WEB_DIR,
+    webDir:
+      values.WEB_DIR === undefined || values.WEB_DIR === '' ? undefined : resolve(values.WEB_DIR),
   };
 }
