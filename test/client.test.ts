@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { GitHubClient } from '../src/github/client.js';
+import { Metrics } from '../src/metrics.js';
 import {
   GitHubApiError,
   GitHubError,
@@ -442,5 +443,60 @@ describe('GitHubClient.getPartialTree', () => {
     await client.getPartialTree('octocat', 'big', 'main', ['.github', 'test'], 1);
 
     expect(urls).toHaveLength(2);
+  });
+});
+
+describe('GitHubClient metrics', () => {
+  function metricClient(responses: Response[]) {
+    let calls = 0;
+    const fetchFn: typeof fetch = async () => {
+      const response = responses[calls];
+      calls += 1;
+
+      if (response === undefined) {
+        throw new Error('no more fake responses');
+      }
+
+      return response;
+    };
+    const metrics = new Metrics();
+    const guard = new RateLimitGuard({ threshold: 50, now: () => NOW });
+
+    return { client: new GitHubClient({ fetchFn, guard, metrics, retries: 0 }), metrics };
+  }
+
+  it('counts successful requests and records the remaining budget', async () => {
+    const { client, metrics } = metricClient([ok(rateLimitHeaders(4321))]);
+
+    await client.get(URL_OK);
+
+    expect(metrics.value('github_requests_total', { outcome: 'ok' })).toBe(1);
+    expect(metrics.value('github_rate_limit_remaining')).toBe(4321);
+  });
+
+  it('counts failures by the kind of error', async () => {
+    const { client, metrics } = metricClient([jsonResponse({ message: 'Not Found' }, {}, 404)]);
+
+    await expect(client.get(URL_OK)).rejects.toBeInstanceOf(NotFoundError);
+
+    expect(metrics.value('github_requests_total', { outcome: 'NotFoundError' })).toBe(1);
+  });
+
+  it('counts requests that the guard stopped', async () => {
+    const { client, metrics } = metricClient([ok(rateLimitHeaders(3))]);
+
+    await client.get(URL_OK);
+    await expect(client.get(URL_OK)).rejects.toBeInstanceOf(RateLimitError);
+
+    expect(metrics.value('github_requests_total', { outcome: 'blocked' })).toBe(1);
+  });
+
+  it('sets the remaining budget to zero when GitHub says the limit is used up', async () => {
+    const limited = new Response('{}', { status: 403, headers: rateLimitHeaders(0) });
+    const { client, metrics } = metricClient([limited]);
+
+    await expect(client.get(URL_OK)).rejects.toBeInstanceOf(RateLimitError);
+
+    expect(metrics.value('github_rate_limit_remaining')).toBe(0);
   });
 });

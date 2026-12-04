@@ -3,6 +3,7 @@ import { RateLimitGuard } from './guard.js';
 import { isValidLogin, isValidRepoName } from '../login.js';
 import { parseRateLimit } from './rate-limit.js';
 import { parseNextLink } from './link.js';
+import type { Metrics } from '../metrics.js';
 import { request, type RequestOptions, type RequestResult } from './request.js';
 
 import {
@@ -24,15 +25,18 @@ const DEFAULT_MAX_PAGES = 10;
 
 export type ClientOptions = RequestOptions & {
   guard?: RateLimitGuard;
+  metrics?: Metrics;
 };
 
 export class GitHubClient {
   private readonly guard: RateLimitGuard;
   private readonly requestOptions: RequestOptions;
+  private readonly metrics: Metrics | undefined;
 
   constructor(options: ClientOptions = {}) {
-    const { guard, ...requestOptions } = options;
+    const { guard, metrics, ...requestOptions } = options;
 
+    this.metrics = metrics;
     this.guard = guard ?? new RateLimitGuard();
     this.requestOptions = requestOptions;
   }
@@ -42,18 +46,37 @@ export class GitHubClient {
       throw new GitHubError(`Refusing to call a host other than ${API_ORIGIN}: ${url}`);
     }
 
-    this.guard.check();
+    try {
+      this.guard.check();
+    } catch (error) {
+      this.metrics?.increment('github_requests_total', { outcome: 'blocked' });
+
+      throw error;
+    }
 
     try {
       const result = await request(url, this.requestOptions);
+      const rateLimit = parseRateLimit(result.headers);
 
-      this.guard.update(parseRateLimit(result.headers));
+      this.guard.update(rateLimit);
+      this.metrics?.increment('github_requests_total', {
+        outcome: result.fromCache ? 'not_modified' : 'ok',
+      });
+
+      if (rateLimit !== null) {
+        this.metrics?.set('github_rate_limit_remaining', rateLimit.remaining);
+      }
 
       return result;
     } catch (error) {
       if (error instanceof RateLimitError) {
         this.guard.update({ limit: 0, remaining: 0, resetAt: error.resetAt });
+        this.metrics?.set('github_rate_limit_remaining', 0);
       }
+
+      this.metrics?.increment('github_requests_total', {
+        outcome: error instanceof Error ? error.name : 'error',
+      });
 
       throw error;
     }
