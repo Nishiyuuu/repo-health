@@ -27,7 +27,7 @@ test.describe('Checking an account', () => {
     await expect(categories.getByText('Documentation')).toBeVisible();
     await expect(categories.getByText('Tests')).toBeVisible();
 
-    await expect(page.getByRole('heading', { name: 'Repositories' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Repositories', exact: true })).toBeVisible();
 
     const table = page.getByRole('table');
 
@@ -53,7 +53,7 @@ test.describe('Checking an account', () => {
     await page.goto('/');
     await page.getByLabel('GitHub username').fill('demo-user');
     await page.getByRole('button', { name: 'Check repositories' }).click();
-    await expect(page.getByRole('heading', { name: 'Repositories' })).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Repositories', exact: true })).toBeVisible({
       timeout: 30_000,
     });
 
@@ -125,9 +125,11 @@ test.describe('Deleting the data of an account', () => {
     await page.goto('/');
     await page.getByLabel('GitHub username').fill('demo-user');
     await page.getByRole('button', { name: 'Check repositories' }).click();
-    await expect(page.getByRole('heading', { name: 'Repositories' })).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Repositories', exact: true })).toBeVisible({
       timeout: 30_000,
     });
+
+    await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}$/);
 
     const resultUrl = page.url();
 
