@@ -1,4 +1,4 @@
-import type { Db } from './pool.js';
+import type { Queryable } from './pool.js';
 
 export type AnalysisStatus = 'queued' | 'running' | 'waiting_rate_limit' | 'done' | 'failed';
 
@@ -61,7 +61,11 @@ function toAnalysis(row: AnalysisRow): Analysis {
   };
 }
 
-export async function upsertAccount(db: Db, login: string, githubId?: number): Promise<Account> {
+export async function upsertAccount(
+  db: Queryable,
+  login: string,
+  githubId?: number,
+): Promise<Account> {
   const result = await db.query<{ id: string; login: string; github_id: string | null }>(
     `INSERT INTO github_accounts (login, github_id)
      VALUES (lower($1), $2)
@@ -91,7 +95,7 @@ export type NewAnalysis = {
   includeForks?: boolean;
 };
 
-export async function createAnalysis(db: Db, input: NewAnalysis): Promise<Analysis> {
+export async function createAnalysis(db: Queryable, input: NewAnalysis): Promise<Analysis> {
   const result = await db.query<AnalysisRow>(
     `INSERT INTO analyses (account_id, ruleset_version, max_repos, include_forks)
      VALUES ($1, $2, COALESCE($3, 30), COALESCE($4, false))
@@ -107,7 +111,7 @@ export async function createAnalysis(db: Db, input: NewAnalysis): Promise<Analys
   return toAnalysis(row);
 }
 
-export async function getAnalysis(db: Db, id: string): Promise<Analysis | null> {
+export async function getAnalysis(db: Queryable, id: string): Promise<Analysis | null> {
   const result = await db.query<AnalysisRow>(
     `SELECT ${ANALYSIS_COLUMNS} FROM analyses WHERE id = $1`,
     [id],
@@ -124,7 +128,7 @@ export type StatusChange = {
 };
 
 export async function setAnalysisStatus(
-  db: Db,
+  db: Queryable,
   id: string,
   status: AnalysisStatus,
   change: StatusChange = {},
@@ -138,4 +142,68 @@ export async function setAnalysisStatus(
      WHERE id = $1`,
     [id, status, change.resumeAt ?? null, change.errorCode ?? null, change.finished ?? false],
   );
+}
+
+export async function findActiveAnalysis(
+  db: Queryable,
+  accountId: number,
+): Promise<Analysis | null> {
+  const result = await db.query<AnalysisRow>(
+    `SELECT ${ANALYSIS_COLUMNS} FROM analyses
+     WHERE account_id = $1 AND status IN ('queued', 'running', 'waiting_rate_limit')
+     ORDER BY created_at DESC LIMIT 1`,
+    [accountId],
+  );
+  const row = result.rows[0];
+
+  return row === undefined ? null : toAnalysis(row);
+}
+
+export async function findFreshAnalysis(
+  db: Queryable,
+  accountId: number,
+  rulesetVersion: string,
+  includeForks: boolean,
+  since: Date,
+): Promise<Analysis | null> {
+  const result = await db.query<AnalysisRow>(
+    `SELECT ${ANALYSIS_COLUMNS} FROM analyses
+     WHERE account_id = $1 AND status = 'done' AND ruleset_version = $2
+       AND include_forks = $3 AND finished_at >= $4
+     ORDER BY finished_at DESC LIMIT 1`,
+    [accountId, rulesetVersion, includeForks, since],
+  );
+  const row = result.rows[0];
+
+  return row === undefined ? null : toAnalysis(row);
+}
+
+export async function findLatestAnalysis(
+  db: Queryable,
+  accountId: number,
+): Promise<Analysis | null> {
+  const result = await db.query<AnalysisRow>(
+    `SELECT ${ANALYSIS_COLUMNS} FROM analyses
+     WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [accountId],
+  );
+  const row = result.rows[0];
+
+  return row === undefined ? null : toAnalysis(row);
+}
+
+export async function findAccount(db: Queryable, login: string): Promise<Account | null> {
+  const result = await db.query<{ id: string; login: string; github_id: string | null }>(
+    'SELECT id, login, github_id FROM github_accounts WHERE login = lower($1) AND deleted_at IS NULL',
+    [login],
+  );
+  const row = result.rows[0];
+
+  return row === undefined
+    ? null
+    : {
+        id: Number(row.id),
+        login: row.login,
+        githubId: row.github_id === null ? null : Number(row.github_id),
+      };
 }
