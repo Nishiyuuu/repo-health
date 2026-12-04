@@ -120,7 +120,7 @@ async function requestOnce(url: string, options: RequestOptions): Promise<Reques
   }
 
   if (!response.ok) {
-    await throwForStatus(url, response, options.now ?? Date.now);
+    await throwForStatus(url, response, options.now ?? Date.now, options.token);
   }
 
   let body: unknown;
@@ -174,7 +174,18 @@ async function errorMessage(response: Response): Promise<string> {
   return 'GitHub request failed';
 }
 
-async function throwForStatus(url: string, response: Response, now: () => number): Promise<never> {
+// GitHub does not echo tokens, but an error message ends up in logs and exceptions, so it is
+// cleaned anyway.
+function withoutToken(message: string, token: string | undefined): string {
+  return token === undefined || token === '' ? message : message.replaceAll(token, '[redacted]');
+}
+
+async function throwForStatus(
+  url: string,
+  response: Response,
+  now: () => number,
+  token: string | undefined,
+): Promise<never> {
   if (response.status === 403 || response.status === 429) {
     const resetSeconds = rateLimitResetSeconds(response, now);
 
@@ -187,5 +198,5 @@ async function throwForStatus(url: string, response: Response, now: () => number
     throw new NotFoundError(new URL(url).pathname);
   }
 
-  throw new GitHubApiError(response.status, await errorMessage(response));
+  throw new GitHubApiError(response.status, withoutToken(await errorMessage(response), token));
 }
