@@ -1,6 +1,9 @@
+import { GitHubApiError, NotFoundError, RateLimitError } from './errors.js';
+
 export type RequestOptions = {
   token?: string;
   fetchFn?: typeof fetch;
+  now?: () => number;
 };
 
 export type RequestResult = {
@@ -22,7 +25,62 @@ export async function request(url: string, options: RequestOptions = {}): Promis
   }
 
   const response = await fetchFn(url, { headers });
+
+  if (!response.ok) {
+    await throwForStatus(url, response, options.now ?? Date.now);
+  }
+
   const body: unknown = await response.json();
 
   return { body, headers: response.headers };
+}
+
+function rateLimitResetSeconds(response: Response, now: () => number): number | null {
+  const retryAfter = Number(response.headers.get('retry-after'));
+
+  if (response.headers.has('retry-after') && Number.isInteger(retryAfter) && retryAfter >= 0) {
+    return Math.floor(now() / 1000) + retryAfter;
+  }
+
+  const reset = Number(response.headers.get('x-ratelimit-reset'));
+
+  if (response.headers.get('x-ratelimit-remaining') === '0' && Number.isInteger(reset)) {
+    return reset;
+  }
+
+  return null;
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+
+    if (typeof body === 'object' && body !== null && 'message' in body) {
+      const message = body.message;
+
+      if (typeof message === 'string') {
+        return message;
+      }
+    }
+  } catch {
+    // the body is not JSON, fall through to the default message
+  }
+
+  return 'GitHub request failed';
+}
+
+async function throwForStatus(url: string, response: Response, now: () => number): Promise<never> {
+  if (response.status === 403 || response.status === 429) {
+    const resetSeconds = rateLimitResetSeconds(response, now);
+
+    if (resetSeconds !== null) {
+      throw new RateLimitError(resetSeconds);
+    }
+  }
+
+  if (response.status === 404) {
+    throw new NotFoundError(new URL(url).pathname);
+  }
+
+  throw new GitHubApiError(response.status, await errorMessage(response));
 }

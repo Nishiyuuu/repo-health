@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { GitHubApiError, NotFoundError, RateLimitError } from '../src/github/errors.js';
 import { request } from '../src/github/request.js';
 
 const URL_OK = 'https://api.github.com/users/octocat';
@@ -80,5 +81,81 @@ describe('request', () => {
     await request(URL_OK, { fetchFn: fakeFetch });
 
     expect(sentHeaders(calls[0]).get('authorization')).toBeNull();
+  });
+});
+
+describe('request errors', () => {
+  it('throws NotFoundError on 404', async () => {
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse({ message: 'Not Found' }, { status: 404 }),
+    );
+
+    const promise = request(URL_OK, { fetchFn: fakeFetch });
+
+    await expect(promise).rejects.toBeInstanceOf(NotFoundError);
+    await expect(promise).rejects.toMatchObject({ resource: '/users/octocat' });
+  });
+
+  it('throws RateLimitError when the primary limit is used up', async () => {
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse(
+        { message: 'API rate limit exceeded' },
+        {
+          status: 403,
+          headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1800000000' },
+        },
+      ),
+    );
+
+    const promise = request(URL_OK, { fetchFn: fakeFetch });
+
+    await expect(promise).rejects.toBeInstanceOf(RateLimitError);
+    await expect(promise).rejects.toMatchObject({ resetAt: new Date(1800000000 * 1000) });
+  });
+
+  it('throws RateLimitError on 429 and uses retry-after', async () => {
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse({ message: 'slow down' }, { status: 429, headers: { 'retry-after': '60' } }),
+    );
+
+    const promise = request(URL_OK, { fetchFn: fakeFetch, now: () => 1_000_000_000_000 });
+
+    await expect(promise).rejects.toMatchObject({ resetAt: new Date(1_000_000_060_000) });
+  });
+
+  it('treats a plain 403 as an API error', async () => {
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse(
+        { message: 'Forbidden' },
+        {
+          status: 403,
+          headers: { 'x-ratelimit-remaining': '4000', 'x-ratelimit-reset': '1800000000' },
+        },
+      ),
+    );
+
+    const promise = request(URL_OK, { fetchFn: fakeFetch });
+
+    await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
+    await expect(promise).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('throws GitHubApiError with the message from the body on 500', async () => {
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse({ message: 'Server Error' }, { status: 500 }),
+    );
+
+    const promise = request(URL_OK, { fetchFn: fakeFetch });
+
+    await expect(promise).rejects.toBeInstanceOf(GitHubApiError);
+    await expect(promise).rejects.toThrow('Server Error');
+  });
+
+  it('survives an error body that is not JSON', async () => {
+    const { fakeFetch } = makeFakeFetch(
+      () => new Response('<html>bad gateway</html>', { status: 502 }),
+    );
+
+    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toMatchObject({ status: 502 });
   });
 });
