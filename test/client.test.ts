@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { GitHubClient } from '../src/github/client.js';
-import { GitHubError, RateLimitError } from '../src/github/errors.js';
+import {
+  GitHubApiError,
+  GitHubError,
+  InvalidLoginError,
+  NotFoundError,
+  RateLimitError,
+} from '../src/github/errors.js';
 import { RateLimitGuard } from '../src/github/guard.js';
 
 const URL_OK = 'https://api.github.com/users/octocat';
@@ -85,5 +92,127 @@ describe('GitHubClient.get', () => {
     await expect(client.get(URL_OK)).rejects.toBeInstanceOf(RateLimitError);
     await expect(client.get(URL_OK)).rejects.toBeInstanceOf(RateLimitError);
     expect(callCount()).toBe(1);
+  });
+});
+
+const REPOS: unknown = JSON.parse(readFileSync('test/fixtures/repos.json', 'utf-8'));
+
+function jsonResponse(body: unknown, headers: Record<string, string> = {}, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function makeRoutedClient(routes: Record<string, () => Response>) {
+  const urls: string[] = [];
+
+  const fetchFn: typeof fetch = async (input) => {
+    const url = String(input);
+    urls.push(url);
+    const route = routes[url];
+
+    if (route === undefined) {
+      throw new Error(`unexpected url: ${url}`);
+    }
+
+    return route();
+  };
+
+  return { client: new GitHubClient({ fetchFn, retries: 0 }), urls };
+}
+
+describe('GitHubClient.getUser', () => {
+  it('returns login and id', async () => {
+    const { client } = makeRoutedClient({
+      'https://api.github.com/users/octocat': () => jsonResponse({ login: 'octocat', id: 583231 }),
+    });
+
+    expect(await client.getUser('octocat')).toEqual({ login: 'octocat', id: 583231 });
+  });
+
+  it('throws NotFoundError for an unknown user', async () => {
+    const { client } = makeRoutedClient({
+      'https://api.github.com/users/ghost': () => jsonResponse({ message: 'Not Found' }, {}, 404),
+    });
+
+    await expect(client.getUser('ghost')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('rejects a bad login before any request', async () => {
+    const { client, urls } = makeRoutedClient({});
+
+    await expect(client.getUser('../etc/passwd')).rejects.toBeInstanceOf(InvalidLoginError);
+    expect(urls).toEqual([]);
+  });
+
+  it('rejects a response of the wrong shape', async () => {
+    const { client } = makeRoutedClient({
+      'https://api.github.com/users/octocat': () => jsonResponse({ login: 42 }),
+    });
+
+    await expect(client.getUser('octocat')).rejects.toBeInstanceOf(GitHubApiError);
+  });
+});
+
+describe('GitHubClient.listRepos', () => {
+  const FIRST = 'https://api.github.com/users/octocat/repos?per_page=100&sort=pushed';
+  const SECOND = 'https://api.github.com/user/583231/repos?per_page=100&sort=pushed&page=2';
+  const FIRST_PAGE = Array.isArray(REPOS) ? REPOS.slice(0, 2) : [];
+  const SECOND_PAGE = Array.isArray(REPOS) ? REPOS.slice(2) : [];
+
+  it('returns the repos of a single page', async () => {
+    const { client, urls } = makeRoutedClient({ [FIRST]: () => jsonResponse(REPOS) });
+
+    const repos = await client.listRepos('octocat');
+
+    expect(repos).toHaveLength(3);
+    expect(urls).toEqual([FIRST]);
+  });
+
+  it('follows the Link header to the next page', async () => {
+    const { client, urls } = makeRoutedClient({
+      [FIRST]: () => jsonResponse(FIRST_PAGE, { link: `<${SECOND}>; rel="next"` }),
+      [SECOND]: () => jsonResponse(SECOND_PAGE),
+    });
+
+    const repos = await client.listRepos('octocat');
+
+    expect(repos).toHaveLength(3);
+    expect(urls).toEqual([FIRST, SECOND]);
+  });
+
+  it('ignores a next link that points to another host', async () => {
+    const { client, urls } = makeRoutedClient({
+      [FIRST]: () =>
+        jsonResponse(FIRST_PAGE, { link: '<https://evil.example/repos?page=2>; rel="next"' }),
+    });
+
+    const repos = await client.listRepos('octocat');
+
+    expect(repos).toHaveLength(2);
+    expect(urls).toEqual([FIRST]);
+  });
+
+  it('stops at the page limit', async () => {
+    const { client, urls } = makeRoutedClient({
+      [FIRST]: () => jsonResponse(FIRST_PAGE, { link: `<${SECOND}>; rel="next"` }),
+      [SECOND]: () => jsonResponse(SECOND_PAGE, { link: `<${SECOND}>; rel="next"` }),
+    });
+
+    const repos = await client.listRepos('octocat', 2);
+
+    expect(repos).toHaveLength(3);
+    expect(urls).toHaveLength(2);
+  });
+
+  it('rejects a page of the wrong shape', async () => {
+    const { client } = makeRoutedClient({ [FIRST]: () => jsonResponse([{ name: 1 }]) });
+
+    await expect(client.listRepos('octocat')).rejects.toBeInstanceOf(GitHubApiError);
+  });
+
+  it('rejects a bad login before any request', async () => {
+    const { client, urls } = makeRoutedClient({});
+
+    await expect(client.listRepos('a b')).rejects.toBeInstanceOf(InvalidLoginError);
+    expect(urls).toEqual([]);
   });
 });
