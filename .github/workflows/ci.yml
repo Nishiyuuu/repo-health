@@ -11,6 +11,22 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: repohealth
+          POSTGRES_PASSWORD: repohealth
+          POSTGRES_DB: repohealth
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U repohealth"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://repohealth:repohealth@localhost:5432/repohealth
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
