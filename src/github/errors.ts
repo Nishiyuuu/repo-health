@@ -34,3 +34,11 @@ export class GitHubApiError extends GitHubError {
     this.status = status;
   }
 }
+
+export class NetworkError extends GitHubError {
+  constructor(url: string, options?: ErrorOptions) {
+    super(`Network request failed: ${url}`);
+    this.name = 'NetworkError';
+    this.cause = options?.cause;
+  }
+}

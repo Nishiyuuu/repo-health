@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   GitHubApiError,
   GitHubError,
+  NetworkError,
   NotFoundError,
   RateLimitError,
 } from '../src/github/errors.js';
@@ -89,5 +90,22 @@ describe('catching errors by type', () => {
     expect(() => {
       throw new RateLimitError(1796255315);
     }).toThrow(RateLimitError);
+  });
+});
+
+describe('NetworkError', () => {
+  it('is a GitHubError with its own name', () => {
+    const error = new NetworkError('https://api.github.com/users/octocat');
+
+    expect(error).toBeInstanceOf(GitHubError);
+    expect(error.name).toBe('NetworkError');
+  });
+
+  it('mentions the url and keeps the cause', () => {
+    const cause = new TypeError('fetch failed');
+    const error = new NetworkError('https://api.github.com/users/octocat', { cause });
+
+    expect(error.message).toContain('https://api.github.com/users/octocat');
+    expect(error.cause).toBe(cause);
   });
 });
