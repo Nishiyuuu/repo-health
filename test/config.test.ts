@@ -15,6 +15,7 @@ describe('loadConfig', () => {
       rateLimitThreshold: 50,
       frontendOrigin: 'http://localhost:5173',
       trustProxy: false,
+      webDir: undefined,
     });
   });
 
@@ -42,6 +43,11 @@ describe('loadConfig', () => {
 
     expect(config.frontendOrigin).toBe('https://repo-health.example');
     expect(config.trustProxy).toBe(true);
+  });
+
+  it('reads the folder of the built web app, and treats an empty one as unset', () => {
+    expect(loadConfig({ ...BASE, WEB_DIR: '/app/web/dist' }).webDir).toBe('/app/web/dist');
+    expect(loadConfig({ ...BASE, WEB_DIR: '' }).webDir).toBeUndefined();
   });
 
   it('rejects a proxy setting that is not true or false', () => {

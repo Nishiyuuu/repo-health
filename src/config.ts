@@ -8,6 +8,7 @@ const ConfigSchema = z.object({
   RATE_LIMIT_THRESHOLD: z.coerce.number().int().min(0).default(50),
   FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
+  WEB_DIR: z.string().optional(),
 });
 
 export type Config = {
@@ -18,6 +19,7 @@ export type Config = {
   rateLimitThreshold: number;
   frontendOrigin: string;
   trustProxy: boolean;
+  webDir: string | undefined;
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -39,5 +41,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     rateLimitThreshold: values.RATE_LIMIT_THRESHOLD,
     frontendOrigin: values.FRONTEND_ORIGIN,
     trustProxy: values.TRUST_PROXY === 'true',
+    webDir: values.WEB_DIR === undefined || values.WEB_DIR === '' ? undefined : values.WEB_DIR,
   };
 }

@@ -1,7 +1,9 @@
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { sep } from 'node:path';
 import { ZodError } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/pool.js';
@@ -19,7 +21,23 @@ export type AppDeps = {
   analysesPerHour?: number;
   eventIntervalMs?: number;
   metrics?: Metrics;
+  // Folder with the built web app. When set, the API also serves it.
+  webDir?: string;
 };
+
+// A browser address that the web app handles itself. Anything under /api, the operational
+// endpoints and anything that looks like a file stay real 404s.
+function isPageRequest(method: string, url: string): boolean {
+  const path = url.split('?')[0] ?? '';
+
+  return (
+    method === 'GET' &&
+    !path.startsWith('/api/') &&
+    path !== '/health' &&
+    path !== '/metrics' &&
+    !/\.[a-z0-9]+$/i.test(path)
+  );
+}
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
@@ -30,10 +48,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await app.register(helmet, {
     contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'none'"],
-        frameAncestors: ["'none'"],
-      },
+      useDefaults: false,
+      directives:
+        deps.webDir === undefined
+          ? { defaultSrc: ["'none'"], frameAncestors: ["'none'"] }
+          : {
+              defaultSrc: ["'none'"],
+              scriptSrc: ["'self'"],
+              styleSrc: ["'self'"],
+              fontSrc: ["'self'"],
+              imgSrc: ["'self'", 'data:'],
+              connectSrc: ["'self'"],
+              baseUri: ["'self'"],
+              formAction: ["'self'"],
+              frameAncestors: ["'none'"],
+            },
     },
     referrerPolicy: { policy: 'no-referrer' },
   });
@@ -88,9 +117,28 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.status(500).send(errorBody('INTERNAL_ERROR', 'Something went wrong'));
   });
 
-  app.setNotFoundHandler((_request, reply) =>
-    reply.status(404).send(errorBody('NOT_FOUND', 'Not found')),
-  );
+  if (deps.webDir !== undefined) {
+    await app.register(fastifyStatic, {
+      root: deps.webDir,
+      wildcard: false,
+      cacheControl: false,
+      setHeaders(res, path) {
+        // Files in /assets have a hash in their name, so they never change under the same URL.
+        res.header(
+          'cache-control',
+          path.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
+        );
+      },
+    });
+  }
+
+  app.setNotFoundHandler((request, reply) => {
+    if (deps.webDir !== undefined && isPageRequest(request.method, request.url)) {
+      return reply.sendFile('index.html');
+    }
+
+    return reply.status(404).send(errorBody('NOT_FOUND', 'Not found'));
+  });
 
   app.get('/health', async (_request, reply) => {
     try {

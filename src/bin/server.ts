@@ -2,7 +2,13 @@ import { buildApp } from '../api/app.js';
 import { createRuntime } from './runtime.js';
 
 const { config, db, github, metrics, log } = await createRuntime();
-const app = await buildApp({ db, github, config, metrics });
+const app = await buildApp({
+  db,
+  github,
+  config,
+  metrics,
+  ...(config.webDir === undefined ? {} : { webDir: config.webDir }),
+});
 
 async function shutdown(signal: string): Promise<void> {
   log('info', 'shutting down', { signal });
