@@ -1,3 +1,4 @@
+import { cacheKey, type HttpCache } from './cache.js';
 import { GitHubApiError, NetworkError, NotFoundError, RateLimitError } from './errors.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -10,12 +11,14 @@ export type RequestOptions = {
   now?: () => number;
   timeoutMs?: number;
   retries?: number;
+  cache?: HttpCache;
   sleep?: (ms: number) => Promise<void>;
 };
 
 export type RequestResult = {
   body: unknown;
   headers: Headers;
+  fromCache: boolean;
 };
 
 function defaultSleep(ms: number): Promise<void> {
@@ -60,6 +63,13 @@ async function requestOnce(url: string, options: RequestOptions): Promise<Reques
     headers['Authorization'] = `Bearer ${options.token}`;
   }
 
+  const key = cacheKey(url);
+  const cached = await options.cache?.get(key);
+
+  if (cached !== undefined) {
+    headers['If-None-Match'] = cached.etag;
+  }
+
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   let response: Response;
 
@@ -67,6 +77,14 @@ async function requestOnce(url: string, options: RequestOptions): Promise<Reques
     response = await fetchFn(url, { headers, signal });
   } catch (cause) {
     throw new NetworkError(url, { cause });
+  }
+
+  if (response.status === 304) {
+    if (cached === undefined) {
+      throw new GitHubApiError(304, 'GitHub answered 304 to a request without an ETag');
+    }
+
+    return { body: cached.body, headers: response.headers, fromCache: true };
   }
 
   if (!response.ok) {
@@ -81,7 +99,13 @@ async function requestOnce(url: string, options: RequestOptions): Promise<Reques
     throw new GitHubApiError(response.status, 'GitHub returned a body that is not JSON');
   }
 
-  return { body, headers: response.headers };
+  const etag = response.headers.get('etag');
+
+  if (options.cache !== undefined && etag !== null) {
+    await options.cache.set(key, { etag, body });
+  }
+
+  return { body, headers: response.headers, fromCache: false };
 }
 
 function rateLimitResetSeconds(response: Response, now: () => number): number | null {

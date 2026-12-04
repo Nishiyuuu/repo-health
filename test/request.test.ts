@@ -5,6 +5,7 @@ import {
   NotFoundError,
   RateLimitError,
 } from '../src/github/errors.js';
+import { MemoryCache } from '../src/github/cache.js';
 import { request } from '../src/github/request.js';
 
 const URL_OK = 'https://api.github.com/users/octocat';
@@ -274,5 +275,72 @@ describe('request retries', () => {
       Error,
     );
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('request with a cache', () => {
+  const ETAG = '"v1"';
+
+  it('stores a response that has an ETag', async () => {
+    const cache = new MemoryCache();
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse({ login: 'octocat' }, { headers: { etag: ETAG } }),
+    );
+
+    const result = await request(URL_OK, { fetchFn: fakeFetch, cache });
+
+    expect(result.fromCache).toBe(false);
+    expect(await cache.get(`GET ${URL_OK}`)).toEqual({ etag: ETAG, body: { login: 'octocat' } });
+  });
+
+  it('does not store a response without an ETag', async () => {
+    const cache = new MemoryCache();
+    const { fakeFetch } = makeFakeFetch();
+
+    await request(URL_OK, { fetchFn: fakeFetch, cache });
+
+    expect(await cache.get(`GET ${URL_OK}`)).toBeUndefined();
+  });
+
+  it('sends no If-None-Match on the first request', async () => {
+    const { fakeFetch, calls } = makeFakeFetch();
+
+    await request(URL_OK, { fetchFn: fakeFetch, cache: new MemoryCache() });
+
+    expect(sentHeaders(calls[0]).get('if-none-match')).toBeNull();
+  });
+
+  it('sends If-None-Match and returns the cached body on 304', async () => {
+    const cache = new MemoryCache();
+    await cache.set(`GET ${URL_OK}`, { etag: ETAG, body: { login: 'cached' } });
+    const { fakeFetch, calls } = makeFakeFetch(
+      () => new Response(null, { status: 304, headers: { 'x-ratelimit-remaining': '4999' } }),
+    );
+
+    const result = await request(URL_OK, { fetchFn: fakeFetch, cache });
+
+    expect(sentHeaders(calls[0]).get('if-none-match')).toBe(ETAG);
+    expect(result.body).toEqual({ login: 'cached' });
+    expect(result.fromCache).toBe(true);
+    expect(result.headers.get('x-ratelimit-remaining')).toBe('4999');
+  });
+
+  it('replaces the cached entry when the resource changed', async () => {
+    const cache = new MemoryCache();
+    await cache.set(`GET ${URL_OK}`, { etag: ETAG, body: { login: 'old' } });
+    const { fakeFetch } = makeFakeFetch(() =>
+      jsonResponse({ login: 'new' }, { headers: { etag: '"v2"' } }),
+    );
+
+    const result = await request(URL_OK, { fetchFn: fakeFetch, cache });
+
+    expect(result.body).toEqual({ login: 'new' });
+    expect((await cache.get(`GET ${URL_OK}`))?.etag).toBe('"v2"');
+  });
+
+  it('fails on 304 when nothing is cached', async () => {
+    const { fakeFetch } = makeFakeFetch(() => new Response(null, { status: 304 }));
+
+    await expect(request(URL_OK, { fetchFn: fakeFetch })).rejects.toBeInstanceOf(GitHubApiError);
   });
 });
