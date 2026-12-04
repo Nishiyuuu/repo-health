@@ -16,3 +16,10 @@ export const RepoSchema = z.object({
 export type Repo = z.infer<typeof RepoSchema>;
 
 export const ReposSchema = z.array(RepoSchema);
+
+export const UserSchema = z.object({
+  login: z.string(),
+  id: z.number(),
+});
+
+export type User = z.infer<typeof UserSchema>;
