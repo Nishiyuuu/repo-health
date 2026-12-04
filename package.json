@@ -21,6 +21,7 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "check:web": "npm --prefix web run check",
     "build:web": "npm --prefix web run build",
+    "e2e": "playwright test",
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch src/bin/server.ts",
     "dev:worker": "tsx watch src/bin/worker.ts",
@@ -40,6 +41,7 @@
   "homepage": "https://github.com/Nishiyuuu/repo-health#readme",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^5.1.2",

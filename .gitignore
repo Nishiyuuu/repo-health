@@ -3,4 +3,5 @@ dist/
 coverage/
 .env
 *.log
-private-notes/
+private-notes/playwright-report/
+test-results/

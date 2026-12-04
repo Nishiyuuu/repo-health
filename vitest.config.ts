@@ -4,7 +4,7 @@ const CORE = { statements: 90, branches: 90, functions: 90, lines: 90 };
 
 export default defineConfig({
   test: {
-    exclude: [...configDefaults.exclude, 'web/**'],
+    exclude: [...configDefaults.exclude, 'web/**', 'e2e/**'],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
