@@ -42,3 +42,13 @@ export class NetworkError extends GitHubError {
     this.cause = options?.cause;
   }
 }
+
+export class InvalidLoginError extends GitHubError {
+  readonly login: string;
+
+  constructor(login: string) {
+    super(`Invalid GitHub login: ${JSON.stringify(login)}`);
+    this.name = 'InvalidLoginError';
+    this.login = login;
+  }
+}

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   GitHubApiError,
   GitHubError,
+  InvalidLoginError,
   NetworkError,
   NotFoundError,
   RateLimitError,
@@ -107,5 +108,21 @@ describe('NetworkError', () => {
 
     expect(error.message).toContain('https://api.github.com/users/octocat');
     expect(error.cause).toBe(cause);
+  });
+});
+
+describe('InvalidLoginError', () => {
+  it('is a GitHubError with its own name', () => {
+    const error = new InvalidLoginError('../etc');
+
+    expect(error).toBeInstanceOf(GitHubError);
+    expect(error.name).toBe('InvalidLoginError');
+  });
+
+  it('keeps the login and shows it quoted in the message', () => {
+    const error = new InvalidLoginError('a b');
+
+    expect(error.login).toBe('a b');
+    expect(error.message).toContain('"a b"');
   });
 });
