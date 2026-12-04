@@ -6,6 +6,8 @@ const ConfigSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   CACHE_TTL_HOURS: z.coerce.number().positive().default(6),
   RATE_LIMIT_THRESHOLD: z.coerce.number().int().min(0).default(50),
+  FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
+  TRUST_PROXY: z.enum(['true', 'false']).default('false'),
 });
 
 export type Config = {
@@ -14,6 +16,8 @@ export type Config = {
   port: number;
   cacheTtlHours: number;
   rateLimitThreshold: number;
+  frontendOrigin: string;
+  trustProxy: boolean;
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -33,5 +37,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: values.PORT,
     cacheTtlHours: values.CACHE_TTL_HOURS,
     rateLimitThreshold: values.RATE_LIMIT_THRESHOLD,
+    frontendOrigin: values.FRONTEND_ORIGIN,
+    trustProxy: values.TRUST_PROXY === 'true',
   };
 }

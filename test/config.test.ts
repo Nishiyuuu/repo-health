@@ -13,6 +13,8 @@ describe('loadConfig', () => {
       port: 3000,
       cacheTtlHours: 6,
       rateLimitThreshold: 50,
+      frontendOrigin: 'http://localhost:5173',
+      trustProxy: false,
     });
   });
 
@@ -29,6 +31,21 @@ describe('loadConfig', () => {
     expect(config.port).toBe(8080);
     expect(config.cacheTtlHours).toBe(1.5);
     expect(config.rateLimitThreshold).toBe(10);
+  });
+
+  it('reads the frontend origin and proxy setting', () => {
+    const config = loadConfig({
+      ...BASE,
+      FRONTEND_ORIGIN: 'https://repo-health.example',
+      TRUST_PROXY: 'true',
+    });
+
+    expect(config.frontendOrigin).toBe('https://repo-health.example');
+    expect(config.trustProxy).toBe(true);
+  });
+
+  it('rejects a proxy setting that is not true or false', () => {
+    expect(() => loadConfig({ ...BASE, TRUST_PROXY: 'yes' })).toThrow('TRUST_PROXY');
   });
 
   it('treats an empty token as no token', () => {
