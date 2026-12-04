@@ -381,3 +381,82 @@ describe.skipIf(databaseUrl === undefined)('reading an analysis', () => {
     expect(response.statusCode).toBe(404);
   });
 });
+
+describe.skipIf(databaseUrl === undefined)('progress events', () => {
+  let testDb: TestDb;
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+    ({ app } = await makeApp(testDb.db, { eventIntervalMs: 20 }));
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await testDb.drop();
+  });
+
+  it('sends the final state of a finished analysis and closes', async () => {
+    const { analysisId } = await seedAnalysis(testDb.db, 'events-done', [
+      { fullName: 'events-done/a' },
+    ]);
+
+    const response = await app.inject({ method: 'GET', url: `/api/analyses/${analysisId}/events` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(response.body).toContain('event: progress');
+    expect(response.body).toContain('"status":"done"');
+  });
+
+  it('answers 404 as a normal error before the stream starts', async () => {
+    const response = await app.inject({ method: 'GET', url: `/api/analyses/${UUID}/events` });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.headers['content-type']).toContain('application/json');
+  });
+
+  it('streams changes while the analysis runs', async () => {
+    const { analysisId } = await seedAnalysis(
+      testDb.db,
+      'events-live',
+      [{ fullName: 'events-live/a' }],
+      {
+        done: false,
+      },
+    );
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/analyses/${analysisId}/events`);
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+
+    setTimeout(() => {
+      void testDb.db.query(`UPDATE analyses SET status = 'running' WHERE id = $1`, [analysisId]);
+    }, 100);
+    setTimeout(() => {
+      void testDb.db.query(
+        `UPDATE analyses SET status = 'done', finished_at = now() WHERE id = $1`,
+        [analysisId],
+      );
+    }, 250);
+
+    while (reader !== undefined) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      text += decoder.decode(value);
+    }
+
+    expect(text).toContain('"status":"queued"');
+    expect(text).toContain('"status":"running"');
+    expect(text).toContain('"status":"done"');
+    expect(text.indexOf('"status":"running"')).toBeLessThan(text.indexOf('"status":"done"'));
+  });
+});

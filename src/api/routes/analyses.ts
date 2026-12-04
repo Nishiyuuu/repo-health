@@ -122,6 +122,28 @@ export async function summaryOf(deps: AppDeps, analysis: Analysis) {
   };
 }
 
+const HEARTBEAT_MS = 15_000;
+const MAX_STREAM_MS = 15 * 60_000;
+const FINAL_STATUSES = ['done', 'failed'];
+
+async function progressEvent(deps: AppDeps, id: string) {
+  const analysis = await getAnalysis(deps.db, id);
+
+  if (analysis === null) {
+    return null;
+  }
+
+  const rows = await listSnapshots(deps.db, id);
+
+  return {
+    status: analysis.status,
+    progress: progressOf(analysis, rows),
+    profileScore: analysis.profileScore,
+    resumeAt: analysis.resumeAt,
+    errorCode: analysis.errorCode,
+  };
+}
+
 export async function registerAnalysisRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
   app.post(
     '/api/analyses',
@@ -215,5 +237,58 @@ export async function registerAnalysisRoutes(app: FastifyInstance, deps: AppDeps
         };
       }),
     };
+  });
+
+  app.get('/api/analyses/:id/events', async (request, reply) => {
+    const { id } = parseParams(IdParams, request.params);
+
+    await loadAnalysis(deps, id);
+    reply.hijack();
+
+    const res = reply.raw;
+    const origin = deps.config.frontendOrigin;
+    const intervalMs = deps.eventIntervalMs ?? 1000;
+    const startedAt = Date.now();
+    let lastSent = '';
+    let lastWrite = Date.now();
+    let closed = false;
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'access-control-allow-origin': origin,
+      vary: 'Origin',
+    });
+    request.raw.on('close', () => {
+      closed = true;
+    });
+
+    while (!closed) {
+      const event = await progressEvent(deps, id);
+
+      if (event === null) {
+        break;
+      }
+
+      const data = JSON.stringify(event);
+
+      if (data !== lastSent) {
+        res.write(`event: progress\ndata: ${data}\n\n`);
+        lastSent = data;
+        lastWrite = Date.now();
+      } else if (Date.now() - lastWrite > HEARTBEAT_MS) {
+        res.write(': keep-alive\n\n');
+        lastWrite = Date.now();
+      }
+
+      if (FINAL_STATUSES.includes(event.status) || Date.now() - startedAt > MAX_STREAM_MS) {
+        break;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+
+    res.end();
   });
 }

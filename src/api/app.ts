@@ -16,6 +16,7 @@ export type AppDeps = {
   config: Pick<Config, 'frontendOrigin' | 'trustProxy' | 'cacheTtlHours'>;
   now?: () => Date;
   analysesPerHour?: number;
+  eventIntervalMs?: number;
 };
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
