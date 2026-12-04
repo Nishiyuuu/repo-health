@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, getRepos, startAnalysis, type Summary } from '../api.js';
 import { CategoryStrip } from '../components/CategoryStrip.js';
 import { FixList } from '../components/FixList.js';
+import { History } from '../components/History.js';
 import { ProgressPanel } from '../components/ProgressPanel.js';
 import { ReposTable } from '../components/ReposTable.js';
 import { SKIPPED_LABELS, formatDate, formatScore, toneOf } from '../format.js';
@@ -90,6 +91,7 @@ function Report({
       </div>
 
       <FixList fixes={summary.fixes} />
+      {summary.login !== null && <History login={summary.login} currentId={summary.id} />}
       <Repos id={summary.id} />
 
       <p>

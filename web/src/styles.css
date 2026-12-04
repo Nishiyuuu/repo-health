@@ -695,3 +695,65 @@ table.repos .num {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* History */
+
+.history-chart {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  height: auto;
+  margin: 1rem 0 0.5rem;
+  color: var(--pine);
+}
+
+.history-grid {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.history-line {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.history-dot {
+  fill: var(--paper);
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.history-dot-current {
+  fill: currentColor;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history-list li {
+  display: grid;
+  grid-template-columns: 9rem 3rem 6rem 1fr;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--rule);
+  align-items: baseline;
+}
+
+.history-list strong {
+  font-family: var(--font-head);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.history-change {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.history-list li .tag {
+  justify-self: start;
+  margin-left: 0;
+}

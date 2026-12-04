@@ -196,4 +196,23 @@ export const ServiceStatusSchema = z.object({
 
 export const getServiceStatus = () => call('/api/status', ServiceStatusSchema);
 
+export const HistorySchema = z.object({
+  login: z.string(),
+  entries: z.array(
+    z.object({
+      id: z.string(),
+      rulesetVersion: z.string(),
+      stale: z.boolean(),
+      includeForks: z.boolean(),
+      profileScore: z.number().nullable(),
+      reposAnalyzed: z.number().nullable(),
+      finishedAt: z.string().nullable(),
+    }),
+  ),
+});
+export type History = z.infer<typeof HistorySchema>;
+
+export const getHistory = (login: string) =>
+  call(`/api/accounts/${encodeURIComponent(login)}/history`, HistorySchema);
+
 export const getMethodology = () => call('/api/methodology', MethodologySchema);
