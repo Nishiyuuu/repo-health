@@ -45,6 +45,85 @@ describe('GitHub contract: users', () => {
   });
 });
 
+describe('GitHub contract: redirects', () => {
+  it('follows a redirect inside api.github.com, as GitHub does for renamed repositories', async () => {
+    server.use(
+      http.get('https://api.github.com/repos/octocat/old-name', () =>
+        HttpResponse.redirect('https://api.github.com/repositories/42', 301),
+      ),
+      http.get('https://api.github.com/repositories/42', () =>
+        HttpResponse.json({ full_name: 'octocat/old-name' }),
+      ),
+    );
+
+    await expect(new GitHubClient().repoExists('octocat', 'old-name')).resolves.toBe(true);
+  });
+
+  it('never sends the token to another host', async () => {
+    let reached = false;
+    server.use(
+      http.get('https://api.github.com/users/octocat', () =>
+        HttpResponse.redirect('https://evil.example/steal', 302),
+      ),
+      http.get('https://evil.example/steal', () => {
+        reached = true;
+
+        return HttpResponse.json({ login: 'octocat', id: 1 });
+      }),
+    );
+
+    await expect(new GitHubClient({ token: 'secret-token' }).getUser('octocat')).rejects.toThrow(
+      /another host/,
+    );
+    expect(reached).toBe(false);
+  });
+
+  it('gives up on a redirect loop', async () => {
+    server.use(
+      http.get('https://api.github.com/users/octocat', () =>
+        HttpResponse.redirect('https://api.github.com/users/octocat', 302),
+      ),
+    );
+
+    await expect(new GitHubClient().getUser('octocat')).rejects.toThrow(/redirect/);
+  });
+
+  it('gives up on a redirect without a target', async () => {
+    server.use(
+      http.get(
+        'https://api.github.com/users/octocat',
+        () => new HttpResponse(null, { status: 302 }),
+      ),
+    );
+
+    await expect(new GitHubClient().getUser('octocat')).rejects.toThrow(/redirect/);
+  });
+});
+
+describe('GitHub contract: another API origin', () => {
+  it('talks to the stand-in, and only to it, including through pagination', async () => {
+    const origin = 'http://127.0.0.1:4010';
+    server.use(
+      http.get(`${origin}/users/octocat/repos`, ({ request }) => {
+        const page = new URL(request.url).searchParams.get('page');
+
+        return page === '2'
+          ? HttpResponse.json(REPO_LIST.slice(2, 3))
+          : HttpResponse.json(REPO_LIST.slice(0, 2), {
+              headers: { link: `<${origin}/users/octocat/repos?page=2>; rel="next"` },
+            });
+      }),
+    );
+
+    const repos = await new GitHubClient({ apiOrigin: origin }).listRepos('octocat');
+
+    expect(repos).toHaveLength(3);
+    await expect(
+      new GitHubClient({ apiOrigin: origin }).get('https://api.github.com/users/octocat'),
+    ).rejects.toThrow(/Refusing to call a host/);
+  });
+});
+
 describe('GitHub contract: repository existence', () => {
   it('is true for a repository of that owner, whatever the letter case', async () => {
     server.use(

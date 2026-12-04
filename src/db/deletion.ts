@@ -63,11 +63,7 @@ export async function deleteAccountData(
     await client.query(
       `DELETE FROM http_cache
        WHERE cache_key ILIKE $1 OR cache_key ILIKE $2 OR cache_key ILIKE $3`,
-      [
-        `GET https://api.github.com/users/${login}`,
-        `GET https://api.github.com/users/${login}/%`,
-        `GET https://api.github.com/repos/${login}/%`,
-      ],
+      [`GET %/users/${login}`, `GET %/users/${login}/%`, `GET %/repos/${login}/%`],
     );
     await client.query('DELETE FROM github_accounts WHERE id = $1', [accountId]);
     await client.query('COMMIT');

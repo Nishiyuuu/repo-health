@@ -9,6 +9,7 @@ const ConfigSchema = z.object({
   FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
   WEB_DIR: z.string().optional(),
+  GITHUB_API_URL: z.preprocess((value) => (value === '' ? undefined : value), z.url().optional()),
 });
 
 export type Config = {
@@ -20,6 +21,8 @@ export type Config = {
   frontendOrigin: string;
   trustProxy: boolean;
   webDir: string | undefined;
+  // Only set when a stand-in for GitHub is used, for example in end-to-end tests.
+  githubApiUrl: string | undefined;
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -41,6 +44,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     rateLimitThreshold: values.RATE_LIMIT_THRESHOLD,
     frontendOrigin: values.FRONTEND_ORIGIN,
     trustProxy: values.TRUST_PROXY === 'true',
+    githubApiUrl: values.GITHUB_API_URL,
     webDir: values.WEB_DIR === undefined || values.WEB_DIR === '' ? undefined : values.WEB_DIR,
   };
 }

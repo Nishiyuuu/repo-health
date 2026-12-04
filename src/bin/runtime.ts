@@ -57,6 +57,7 @@ export async function createRuntime(
 
   const github = new GitHubClient({
     ...(config.githubToken === undefined ? {} : { token: config.githubToken }),
+    ...(config.githubApiUrl === undefined ? {} : { apiOrigin: config.githubApiUrl }),
     cache: new PgHttpCache(db),
     guard: new RateLimitGuard({
       threshold: config.rateLimitThreshold,

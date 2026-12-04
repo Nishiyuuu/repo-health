@@ -16,6 +16,7 @@ describe('loadConfig', () => {
       frontendOrigin: 'http://localhost:5173',
       trustProxy: false,
       webDir: undefined,
+      githubApiUrl: undefined,
     });
   });
 
@@ -48,6 +49,14 @@ describe('loadConfig', () => {
   it('reads the folder of the built web app, and treats an empty one as unset', () => {
     expect(loadConfig({ ...BASE, WEB_DIR: '/app/web/dist' }).webDir).toBe('/app/web/dist');
     expect(loadConfig({ ...BASE, WEB_DIR: '' }).webDir).toBeUndefined();
+  });
+
+  it('reads the address of a stand-in for GitHub, and treats an empty one as unset', () => {
+    expect(loadConfig({ ...BASE, GITHUB_API_URL: 'http://127.0.0.1:4010' }).githubApiUrl).toBe(
+      'http://127.0.0.1:4010',
+    );
+    expect(loadConfig({ ...BASE, GITHUB_API_URL: '' }).githubApiUrl).toBeUndefined();
+    expect(() => loadConfig({ ...BASE, GITHUB_API_URL: 'not a url' })).toThrow('GITHUB_API_URL');
   });
 
   it('rejects a proxy setting that is not true or false', () => {

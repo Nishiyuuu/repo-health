@@ -26,31 +26,36 @@ import {
   type WorkflowRun,
 } from './schema.js';
 
-const API_ORIGIN = 'https://api.github.com';
+const DEFAULT_API_ORIGIN = 'https://api.github.com';
 const PER_PAGE = 100;
 const DEFAULT_MAX_PAGES = 10;
 
-export type ClientOptions = RequestOptions & {
+export type ClientOptions = Omit<RequestOptions, 'allowedOrigin'> & {
   guard?: RateLimitGuard;
   metrics?: Metrics;
+  // Only for tests that run against a stand-in for GitHub. Requests, and the redirects that
+  // they get, never leave this origin.
+  apiOrigin?: string;
 };
 
 export class GitHubClient {
   private readonly guard: RateLimitGuard;
   private readonly requestOptions: RequestOptions;
   private readonly metrics: Metrics | undefined;
+  private readonly apiOrigin: string;
 
   constructor(options: ClientOptions = {}) {
-    const { guard, metrics, ...requestOptions } = options;
+    const { guard, metrics, apiOrigin, ...requestOptions } = options;
 
     this.metrics = metrics;
     this.guard = guard ?? new RateLimitGuard();
-    this.requestOptions = requestOptions;
+    this.apiOrigin = new URL(apiOrigin ?? DEFAULT_API_ORIGIN).origin;
+    this.requestOptions = { ...requestOptions, allowedOrigin: this.apiOrigin };
   }
 
   async get(url: string): Promise<RequestResult> {
-    if (new URL(url).origin !== API_ORIGIN) {
-      throw new GitHubError(`Refusing to call a host other than ${API_ORIGIN}: ${url}`);
+    if (new URL(url).origin !== this.apiOrigin) {
+      throw new GitHubError(`Refusing to call a host other than ${this.apiOrigin}: ${url}`);
     }
 
     try {
@@ -92,7 +97,7 @@ export class GitHubClient {
   async getUser(login: string): Promise<User> {
     assertValidLogin(login);
 
-    const { body } = await this.get(`${API_ORIGIN}/users/${login}`);
+    const { body } = await this.get(`${this.apiOrigin}/users/${login}`);
     const parsed = UserSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -109,7 +114,7 @@ export class GitHubClient {
     assertValidRepoName(repo);
 
     try {
-      const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}`);
+      const { body } = await this.get(`${this.apiOrigin}/repos/${owner}/${repo}`);
       const parsed = RepoRefSchema.safeParse(body);
 
       return (
@@ -128,7 +133,8 @@ export class GitHubClient {
     assertValidLogin(login);
 
     const repos: Repo[] = [];
-    let url: string | null = `${API_ORIGIN}/users/${login}/repos?per_page=${PER_PAGE}&sort=pushed`;
+    let url: string | null =
+      `${this.apiOrigin}/users/${login}/repos?per_page=${PER_PAGE}&sort=pushed`;
 
     for (let page = 0; url !== null && page < maxPages; page++) {
       const { body, headers } = await this.get(url);
@@ -139,7 +145,7 @@ export class GitHubClient {
       }
 
       repos.push(...parsed.data);
-      url = parseNextLink(headers.get('link'));
+      url = parseNextLink(headers.get('link'), this.apiOrigin);
     }
 
     return repos;
@@ -149,7 +155,7 @@ export class GitHubClient {
     assertValidLogin(owner);
     assertValidRepoName(repo);
 
-    const url = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
+    const url = `${this.apiOrigin}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
     const { body } = await this.get(url);
     const parsed = TreeSchema.safeParse(body);
 
@@ -165,7 +171,9 @@ export class GitHubClient {
     assertValidRepoName(repo);
 
     const query = `branch=${encodeURIComponent(branch)}&per_page=1`;
-    const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}/actions/runs?${query}`);
+    const { body } = await this.get(
+      `${this.apiOrigin}/repos/${owner}/${repo}/actions/runs?${query}`,
+    );
     const parsed = WorkflowRunsSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -185,7 +193,7 @@ export class GitHubClient {
     assertValidRepoName(repo);
 
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    const url = `${API_ORIGIN}/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
+    const url = `${this.apiOrigin}/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`;
     const { body } = await this.get(url);
     const parsed = FileContentSchema.safeParse(body);
 
@@ -204,7 +212,7 @@ export class GitHubClient {
     const query = `since=${encodeURIComponent(since.toISOString())}&per_page=100`;
 
     try {
-      const { body } = await this.get(`${API_ORIGIN}/repos/${owner}/${repo}/commits?${query}`);
+      const { body } = await this.get(`${this.apiOrigin}/repos/${owner}/${repo}/commits?${query}`);
       const parsed = CommitsSchema.safeParse(body);
 
       if (!parsed.success) {
@@ -234,7 +242,7 @@ export class GitHubClient {
     assertValidLogin(owner);
     assertValidRepoName(repo);
 
-    const rootUrl = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}`;
+    const rootUrl = `${this.apiOrigin}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}`;
     const root = TreeSchema.safeParse((await this.get(rootUrl)).body);
 
     if (!root.success) {
@@ -258,7 +266,7 @@ export class GitHubClient {
       }
 
       requests += 1;
-      const url = `${API_ORIGIN}/repos/${owner}/${repo}/git/trees/${folder.sha}?recursive=1`;
+      const url = `${this.apiOrigin}/repos/${owner}/${repo}/git/trees/${folder.sha}?recursive=1`;
       const part = TreeSchema.safeParse((await this.get(url)).body);
 
       if (!part.success) {

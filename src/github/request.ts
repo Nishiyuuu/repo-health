@@ -1,9 +1,17 @@
 import { cacheKey, type HttpCache } from './cache.js';
-import { GitHubApiError, NetworkError, NotFoundError, RateLimitError } from './errors.js';
+import {
+  GitHubApiError,
+  GitHubError,
+  NetworkError,
+  NotFoundError,
+  RateLimitError,
+} from './errors.js';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 500;
+const MAX_REDIRECTS = 3;
+const REDIRECT_STATUSES = [301, 302, 307, 308];
 
 export type RequestOptions = {
   token?: string;
@@ -13,6 +21,8 @@ export type RequestOptions = {
   retries?: number;
   cache?: HttpCache;
   sleep?: (ms: number) => Promise<void>;
+  // Redirects are followed only inside this origin. Defaults to the origin of the request.
+  allowedOrigin?: string;
 };
 
 export type RequestResult = {
@@ -73,10 +83,32 @@ async function requestOnce(url: string, options: RequestOptions): Promise<Reques
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   let response: Response;
 
-  try {
-    response = await fetchFn(url, { headers, signal });
-  } catch (cause) {
-    throw new NetworkError(url, { cause });
+  const allowedOrigin = options.allowedOrigin ?? new URL(url).origin;
+  let target = url;
+
+  // Redirects are followed by hand, so that the token is never sent to another host.
+  for (let hop = 0; ; hop++) {
+    try {
+      response = await fetchFn(target, { headers, signal, redirect: 'manual' });
+    } catch (cause) {
+      throw new NetworkError(target, { cause });
+    }
+
+    if (!REDIRECT_STATUSES.includes(response.status)) {
+      break;
+    }
+
+    const location = response.headers.get('location');
+
+    if (location === null || hop >= MAX_REDIRECTS) {
+      throw new GitHubApiError(response.status, 'GitHub sent a redirect that cannot be followed');
+    }
+
+    target = new URL(location, target).toString();
+
+    if (new URL(target).origin !== allowedOrigin) {
+      throw new GitHubError(`Refusing to follow a redirect to another host: ${target}`);
+    }
   }
 
   if (response.status === 304) {
