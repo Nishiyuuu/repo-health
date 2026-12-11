@@ -1,4 +1,4 @@
-FROM node:24-slim AS web
+FROM node:25-slim AS web
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -6,7 +6,7 @@ COPY web/tsconfig.json web/vite.config.ts web/index.html ./
 COPY web/src ./src
 RUN npm run build
 
-FROM node:24-slim AS build
+FROM node:25-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -14,7 +14,7 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
 
-FROM node:24-slim
+FROM node:25-slim
 ENV NODE_ENV=production
 ENV WEB_DIR=/app/web/dist
 WORKDIR /app
