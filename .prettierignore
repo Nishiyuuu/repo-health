@@ -4,3 +4,4 @@ coverage
 test/fixtures
 playwright-report
 test-results
+dist-demo

@@ -6,3 +6,4 @@ coverage/
 private-notes/
 playwright-report/
 test-results/
+dist-demo/

@@ -26,7 +26,8 @@
     "dev": "tsx watch src/bin/server.ts",
     "dev:worker": "tsx watch src/bin/worker.ts",
     "start": "node dist/bin/server.js",
-    "start:worker": "node dist/bin/worker.js"
+    "start:worker": "node dist/bin/worker.js",
+    "build:demo": "npm --prefix web run build:demo"
   },
   "repository": {
     "type": "git",

@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "demo", "vite.config.ts", "vite.demo.config.ts"]
 }

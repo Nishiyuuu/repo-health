@@ -1,0 +1,13 @@
+.demo-banner {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: #1d3b34;
+  color: #f2f7f5;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.demo-banner a {
+  color: inherit;
+}
