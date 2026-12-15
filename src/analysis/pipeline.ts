@@ -126,7 +126,12 @@ export async function handleListRepos(deps: PipelineDeps, job: Job): Promise<voi
     }
 
     for (const repo of selected) {
-      await enqueue(client, { analysisId: analysis.id, kind: 'analyze_repo', payload: { repo } });
+      await enqueue(client, {
+        analysisId: analysis.id,
+        kind: 'analyze_repo',
+        payload: { repo },
+        runAfter: now,
+      });
     }
 
     await enqueue(client, {
