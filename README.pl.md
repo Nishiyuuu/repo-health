@@ -11,6 +11,8 @@ repozytorium: która reguła dała ile punktów, na jakiej podstawie i co popraw
 
 [English version](README.md)
 
+**[Demo na żywo](https://nishiyuuu.github.io/repo-health/)**: prawdziwe strony i prawdziwe reguły oceny w karcie przeglądarki, na zmyślonym koncie (zob. [web/demo](web/demo/README.md)).
+
 ## Co sprawdza
 
 Ocena nie czyta kodu. Opiera się na drzewie plików i metadanych repozytorium, więc da się ją

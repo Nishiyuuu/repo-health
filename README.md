@@ -11,6 +11,8 @@ repository: which rule gave how many points, on what evidence, and what to chang
 
 [Polska wersja](README.pl.md)
 
+**[Live demo](https://nishiyuuu.github.io/repo-health/)**: the real pages and the real scoring rules in your browser tab, on a made-up account (see [web/demo](web/demo/README.md)).
+
 ## What it checks
 
 The score never reads code. It is based on the file tree and the repository metadata, so it can
